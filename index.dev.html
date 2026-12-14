@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Animator — アニメーション演出エディタ</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <!-- トップバー -->
+  <header class="topbar">
+    <div class="brand">🎬 Animator</div>
+    <div class="top-controls">
+      <label>幅 <input type="number" id="canvasW" value="1280" min="16" max="4096" /></label>
+      <label>高さ <input type="number" id="canvasH" value="720" min="16" max="4096" /></label>
+      <label>FPS <input type="number" id="fps" value="30" min="1" max="60" /></label>
+      <label>長さ秒 <input type="number" id="duration" value="4" min="0.5" max="60" step="0.5" /></label>
+      <label>背景 <input type="color" id="bgColor" value="#0d1117" /></label>
+      <button id="btnApplyStage" class="btn">適用</button>
+    </div>
+    <div class="top-actions">
+      <button id="btnExportPng" class="btn btn-accent">連番PNG(ZIP)</button>
+      <button id="btnExportGif" class="btn btn-accent">GIF</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- 左: プリセットライブラリ -->
+    <aside class="panel library">
+      <div class="panel-head">素材ライブラリ</div>
+      <div class="lib-filter" id="libFilter"></div>
+      <div class="lib-list" id="libList"></div>
+      <div class="lib-gen">
+        <div class="gen-title">AI素材生成 (将来対応)</div>
+        <input type="password" id="apiKey" placeholder="APIキー (後で設定)" />
+        <input type="text" id="genPrompt" placeholder="生成する素材の説明" />
+        <button id="btnGenerate" class="btn btn-ghost" disabled>生成（準備中）</button>
+        <p class="gen-note">※ UIの差し込み口のみ。キー入力後に生成APIを接続予定。</p>
+      </div>
+    </aside>
+
+    <!-- 中央: プレビュー + タイムライン -->
+    <section class="center">
+      <div class="preview-wrap">
+        <div class="stage-scroll" id="stageScroll">
+          <canvas id="stage"></canvas>
+        </div>
+      </div>
+      <div class="transport">
+        <button id="btnPlay" class="btn">▶ 再生</button>
+        <button id="btnStop" class="btn">■ 停止</button>
+        <input type="range" id="scrubber" min="0" max="1000" value="0" />
+        <span id="timeLabel" class="time-label">0.00s</span>
+      </div>
+      <div class="timeline" id="timeline">
+        <div class="timeline-head">
+          <span>タイムライン</span>
+          <span class="tl-hint">レイヤーをクリックで右の詳細を開く / 端をドラッグで尺調整</span>
+        </div>
+        <div class="tl-body" id="tlBody"></div>
+      </div>
+    </section>
+
+    <!-- 右: 詳細設定(インスペクタ) -->
+    <aside class="panel inspector">
+      <div class="panel-head">詳細設定</div>
+      <div id="inspectorBody" class="inspector-body">
+        <p class="placeholder">素材を選択すると詳細がここに表示されます。</p>
+      </div>
+    </aside>
+  </main>
+
+  <input type="file" id="imageInput" accept="image/*" style="display:none" />
+  <div id="toast" class="toast"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -6,10 +6,9 @@ YMM4 のようなレイアウト・操作感で、Canva のように事前に用
 
 ## 使い方
 
-1. このリポジトリを clone、または ZIP でダウンロードして展開します。
-2. `index.html` をブラウザで直接開きます（ローカルファイルでも動作します）。
-   - うまく読み込めない場合は、フォルダ内で簡易サーバを立てて開いてください:
-     `python3 -m http.server` → ブラウザで `http://localhost:8000/`
+1. このリポジトリを ZIP でダウンロードして展開（または clone）します。
+2. **`index.html` をダブルクリックしてブラウザで開くだけ**です。
+   `index.html` は全スクリプトを内蔵した自己完結ファイルなので、`file://`（ローカルのダブルクリック起動）でも動きます。
 3. 左の素材ライブラリからプリセットをクリックして追加します。
 4. 中央上のプレビューで確認し、中央下のタイムラインで尺を調整します。
 5. プレビューまたはタイムラインで素材を選ぶと、右に詳細設定が開きます。
@@ -53,20 +52,26 @@ YMM4 のようなレイアウト・操作感で、Canva のように事前に用
 左パネル下部に API キー入力と生成プロンプトの UI を用意しています。現時点では **差し込み口のみ**で、
 生成 API の接続は今後の対応です（キーを入力するとボタンが有効化されますが、実行は未接続の案内を表示します）。
 
-## 技術
+## 技術 / ファイル構成
 
-- 純粋な HTML + CSS + ES Modules（フレームワーク不要）。
-- `js/gif-encoder.js`: 依存なしの GIF エンコーダ（NeuQuant + LZW、Web Worker/CDN 不要）。
-- `js/zip.js`: 依存なしの ZIP(store) ビルダー（CRC32 付き）。
-- `js/renderer.js`: レイヤー + キーフレームの描画エンジン。
-- `js/presets.js`: プリセットライブラリ（分類別）。
+- 純粋な HTML + CSS + JavaScript（フレームワーク不要）。
+- `index.html`: **配布用の自己完結ファイル**。全スクリプトをインラインで内蔵し、`file://` でも動く（`build.mjs` の自動生成物）。
+- `index.dev.html` + `js/*.js`: **開発用のモジュール版**。こちらを編集する。
+  - `js/gif-encoder.js`: 依存なしの GIF エンコーダ（NeuQuant + LZW、Web Worker/CDN 不要）。
+  - `js/zip.js`: 依存なしの ZIP(store) ビルダー（CRC32 付き）。
+  - `js/renderer.js`: レイヤー + キーフレームの描画エンジン。
+  - `js/presets.js`: プリセットライブラリ（分類別）。
+- 開発版をブラウザで開くときは ES Modules の都合で簡易サーバが必要:
+  `python3 -m http.server` → `http://localhost:8000/index.dev.html`
 
-## 開発者向け: ロジック検証
+## 開発者向け: ビルドと検証
 
-ブラウザ非依存のロジック（イージング / キーフレーム補間 / プリセット構築 / GIF・ZIP バイト生成）は Node で検証できます:
+`js/` や `index.dev.html` を編集したら、配布用 `index.html` を再生成します:
 
 ```
-node test/validate.mjs
+node build.mjs          # js/*.js を束ねて index.html に埋め込む
+node test/validate.mjs  # ロジック検証(イージング/補間/プリセット/GIF・ZIP生成)
+node test/bundle-smoke.mjs  # 束ねた index.html が参照エラー無く起動するか確認
 ```
 
 ## 別セッションでの継続について
