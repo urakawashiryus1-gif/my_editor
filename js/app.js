@@ -1,0 +1,292 @@
+// app.js — 状態管理・プレビュー再生・エクスポート・UI配線。
+import { renderFrame } from "./renderer.js";
+import { PRESETS, CATEGORIES, getPreset } from "./presets.js";
+import { renderInspector } from "./inspector.js";
+import { renderTimeline, updatePlayhead } from "./timeline.js";
+import { GIFEncoder } from "./gif-encoder.js";
+import { ZipBuilder } from "./zip.js";
+
+// ---- プロジェクト状態 ----
+const project = {
+  width: 1280, height: 720, fps: 30, duration: 4, bg: "#0d1117",
+  layers: [],
+};
+const resources = { images: {} };    // key -> HTMLImageElement
+const state = { time: 0, playing: false, selectedId: null, activePresetParams: [], filter: "all" };
+
+const $ = (id) => document.getElementById(id);
+const stage = $("stage");
+const sctx = stage.getContext("2d");
+
+// ---- 初期化 ----
+function init() {
+  applyStage();
+  buildLibrary();
+  wireTop();
+  wireTransport();
+  // 初期プリセットを1つ置いておく
+  addPreset("rotate-frame-text");
+  refresh();
+  loop();
+}
+
+function applyStage() {
+  project.width = clampInt($("canvasW").value, 16, 4096, 1280);
+  project.height = clampInt($("canvasH").value, 16, 4096, 720);
+  project.fps = clampInt($("fps").value, 1, 60, 30);
+  project.duration = Math.max(0.5, parseFloat($("duration").value) || 4);
+  project.bg = $("bgColor").value;
+  stage.width = project.width;
+  stage.height = project.height;
+  fitStage();
+}
+
+function fitStage() {
+  // プレビュー領域に収まるよう CSS で縮小表示(内部解像度は維持)
+  const wrap = document.querySelector(".preview-wrap");
+  const maxW = wrap.clientWidth - 24;
+  const maxH = wrap.clientHeight - 24;
+  const scale = Math.min(maxW / project.width, maxH / project.height, 1);
+  stage.style.width = project.width * scale + "px";
+  stage.style.height = project.height * scale + "px";
+}
+
+function clampInt(v, min, max, def) {
+  let n = parseInt(v, 10);
+  if (isNaN(n)) n = def;
+  return Math.max(min, Math.min(max, n));
+}
+
+// ---- 左: ライブラリ ----
+function buildLibrary() {
+  const filter = $("libFilter");
+  filter.innerHTML = "";
+  const cats = ["all", ...Object.keys(CATEGORIES)];
+  for (const c of cats) {
+    const b = document.createElement("button");
+    b.textContent = c === "all" ? "すべて" : CATEGORIES[c];
+    b.className = state.filter === c ? "active" : "";
+    b.onclick = () => { state.filter = c; buildLibrary(); };
+    filter.appendChild(b);
+  }
+  const list = $("libList");
+  list.innerHTML = "";
+  for (const p of PRESETS) {
+    if (state.filter !== "all" && p.category !== state.filter) continue;
+    const card = document.createElement("div");
+    card.className = "lib-card";
+    card.innerHTML = `
+      <span class="cat">${CATEGORIES[p.category] || p.category}</span>
+      <div class="name">${p.name}</div>
+      <div class="desc">${p.desc}</div>`;
+    card.onclick = () => addPreset(p.id);
+    list.appendChild(card);
+  }
+}
+
+function addPreset(id) {
+  const preset = getPreset(id);
+  if (!preset) return;
+  const built = preset.build(project.width / 2, project.height / 2);
+  // プリセットの尺を現在のプロジェクト長に合わせて配置(先頭に積む)
+  for (const l of built.layers) project.layers.push(l);
+  // パラメータ定義を蓄積(複数プリセット追加に対応)
+  state.activePresetParams.push(...built.params.map((p) => ({ ...p, presetId: id })));
+  state.selectedId = built.layers[0].id;
+  toast(`「${preset.name}」を追加しました`);
+  refresh();
+}
+
+// ---- 選択レイヤー ----
+function selectedLayer() {
+  return project.layers.find((l) => l.id === state.selectedId) || null;
+}
+
+function presetContextFor(layer) {
+  // このレイヤーに関係するパラメータ定義をまとめた擬似プリセットを返す
+  const params = state.activePresetParams.filter((p) => p.layer === layer.id);
+  return { params };
+}
+
+// ---- 全体リフレッシュ ----
+function refresh() {
+  renderTimeline($("tlBody"), project, state, {
+    onSelect: (id) => { state.selectedId = id; refresh(); },
+    onChange: () => drawInspectorAndStage(),
+    onToggleHidden: (id) => {
+      const l = project.layers.find((x) => x.id === id);
+      if (l) { l.hidden = !l.hidden; refresh(); }
+    },
+  });
+  drawInspectorAndStage();
+}
+
+function drawInspectorAndStage() {
+  const layer = selectedLayer();
+  renderInspector($("inspectorBody"), layer, {
+    preset: layer ? presetContextFor(layer) : null,
+    onChange: () => { drawStage(); updateBarsLight(); },
+    onDelete: (id) => {
+      project.layers = project.layers.filter((l) => l.id !== id);
+      state.activePresetParams = state.activePresetParams.filter((p) => p.layer !== id);
+      if (state.selectedId === id) state.selectedId = project.layers[0]?.id || null;
+      refresh();
+    },
+    requestImage: (cb) => requestImage(cb),
+  });
+  drawStage();
+}
+
+// タイムラインのバー位置だけ軽く更新(尺変更時)
+function updateBarsLight() {
+  renderTimeline($("tlBody"), project, state, {
+    onSelect: (id) => { state.selectedId = id; refresh(); },
+    onChange: () => drawInspectorAndStage(),
+    onToggleHidden: (id) => {
+      const l = project.layers.find((x) => x.id === id);
+      if (l) { l.hidden = !l.hidden; refresh(); }
+    },
+  });
+}
+
+// ---- 描画ループ ----
+function drawStage() {
+  renderFrame(sctx, project, state.time, resources);
+  $("scrubber").value = Math.round((state.time / project.duration) * 1000);
+  $("timeLabel").textContent = state.time.toFixed(2) + "s";
+  updatePlayhead($("tlBody"), project, state.time);
+}
+
+let lastTs = 0;
+function loop(ts) {
+  if (state.playing) {
+    if (!lastTs) lastTs = ts;
+    const dt = (ts - lastTs) / 1000;
+    lastTs = ts;
+    state.time += dt;
+    if (state.time >= project.duration) state.time = 0;
+    drawStage();
+  } else {
+    lastTs = 0;
+  }
+  requestAnimationFrame(loop);
+}
+
+// ---- トップバー配線 ----
+function wireTop() {
+  $("btnApplyStage").onclick = () => { applyStage(); refresh(); toast("ステージ設定を適用"); };
+  $("btnExportPng").onclick = exportPngSequence;
+  $("btnExportGif").onclick = exportGif;
+  window.addEventListener("resize", () => { fitStage(); });
+
+  // AI生成の差し込み口(将来対応)
+  const key = $("apiKey");
+  const gen = $("btnGenerate");
+  key.addEventListener("input", () => { gen.disabled = key.value.trim().length < 8; });
+  gen.onclick = () =>
+    toast("生成APIは未接続です。キーと差し込み口のみ用意しています。");
+}
+
+// ---- 再生操作 ----
+function wireTransport() {
+  $("btnPlay").onclick = () => { state.playing = true; };
+  $("btnStop").onclick = () => { state.playing = false; state.time = 0; drawStage(); };
+  $("scrubber").addEventListener("input", (e) => {
+    state.playing = false;
+    state.time = (e.target.value / 1000) * project.duration;
+    drawStage();
+  });
+}
+
+// ---- 画像読み込み ----
+let imageCbCounter = 0;
+function requestImage(cb) {
+  const input = $("imageInput");
+  input.value = "";
+  const handler = () => {
+    const file = input.files[0];
+    input.removeEventListener("change", handler);
+    if (!file) return;
+    const key = `img_${++imageCbCounter}`;
+    const img = new Image();
+    img.onload = () => { resources.images[key] = img; cb(key); toast("画像を読み込みました"); };
+    img.src = URL.createObjectURL(file);
+    resources.images[key] = img;
+  };
+  input.addEventListener("change", handler);
+  input.click();
+}
+
+// ---- エクスポート: 連番PNG(ZIP) ----
+async function exportPngSequence() {
+  const wasPlaying = state.playing;
+  state.playing = false;
+  const totalFrames = Math.max(1, Math.round(project.duration * project.fps));
+  const zip = new ZipBuilder();
+  const pad = String(totalFrames).length;
+
+  toast(`連番PNGを生成中… 0/${totalFrames}`);
+  for (let i = 0; i < totalFrames; i++) {
+    const t = (i / project.fps);
+    renderFrame(sctx, project, Math.min(t, project.duration), resources);
+    const blob = await new Promise((res) => stage.toBlob(res, "image/png"));
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    const name = `frame_${String(i + 1).padStart(pad, "0")}.png`;
+    zip.addFile(name, buf);
+    if (i % 5 === 0) toast(`連番PNGを生成中… ${i + 1}/${totalFrames}`);
+    await new Promise((r) => setTimeout(r, 0)); // UIを固めない
+  }
+  const out = zip.build();
+  downloadBlob(out, `animation_png_${project.width}x${project.height}.zip`);
+  toast(`連番PNG(${totalFrames}枚)をダウンロードしました`);
+  state.time = 0; drawStage();
+  state.playing = wasPlaying;
+}
+
+// ---- エクスポート: GIF ----
+async function exportGif() {
+  const wasPlaying = state.playing;
+  state.playing = false;
+  const totalFrames = Math.max(1, Math.round(project.duration * project.fps));
+  const delay = 1000 / project.fps;
+  const enc = new GIFEncoder(project.width, project.height);
+  enc.setRepeat(0);
+  enc.setDelay(delay);
+  enc.setQuality(10);
+  enc.start();
+
+  toast(`GIFを生成中… 0/${totalFrames}`);
+  for (let i = 0; i < totalFrames; i++) {
+    const t = (i / project.fps);
+    renderFrame(sctx, project, Math.min(t, project.duration), resources);
+    enc.addFrame(sctx);
+    if (i % 3 === 0) toast(`GIFを生成中… ${i + 1}/${totalFrames}`);
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  const bytes = enc.finish();
+  const blob = new Blob([bytes], { type: "image/gif" });
+  downloadBlob(blob, `animation_${project.width}x${project.height}.gif`);
+  toast("GIFをダウンロードしました");
+  state.time = 0; drawStage();
+  state.playing = wasPlaying;
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 1000);
+}
+
+// ---- トースト ----
+let toastTimer = null;
+function toast(msg) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+}
+
+init();
