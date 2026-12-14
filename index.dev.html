@@ -47,10 +47,16 @@
         </div>
       </div>
       <div class="transport">
-        <button id="btnPlay" class="btn">▶ 再生</button>
-        <button id="btnStop" class="btn">■ 停止</button>
-        <input type="range" id="scrubber" min="0" max="1000" value="0" />
-        <span id="timeLabel" class="time-label">0.00s</span>
+        <button id="btnPlay" class="icon-btn primary" title="再生" aria-label="再生">
+          <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        </button>
+        <button id="btnStop" class="icon-btn" title="停止" aria-label="停止">
+          <svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>
+        </button>
+        <div class="scrubber-wrap">
+          <input type="range" id="scrubber" class="scrubber" min="0" max="1000" value="0" />
+        </div>
+        <span id="timeLabel" class="time-label">0.00<span class="sep">/</span>4.00s</span>
       </div>
       <div class="timeline" id="timeline">
         <div class="timeline-head">

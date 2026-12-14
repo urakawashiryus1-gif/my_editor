@@ -1629,11 +1629,26 @@ function updateBarsLight() {
   });
 }
 
+// ---- 再生/一時停止アイコン ----
+const ICON_PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>';
+
+function updatePlayButton() {
+  const btn = $("btnPlay");
+  if (!btn) return;
+  btn.innerHTML = state.playing ? ICON_PAUSE : ICON_PLAY;
+  btn.title = state.playing ? "一時停止" : "再生";
+}
+
 // ---- 描画ループ ----
 function drawStage() {
   renderFrame(sctx, project, state.time, resources);
-  $("scrubber").value = Math.round((state.time / project.duration) * 1000);
-  $("timeLabel").textContent = state.time.toFixed(2) + "s";
+  const ratio = project.duration > 0 ? state.time / project.duration : 0;
+  const scr = $("scrubber");
+  scr.value = Math.round(ratio * 1000);
+  scr.style.setProperty("--fill", (ratio * 100).toFixed(1) + "%");
+  $("timeLabel").innerHTML =
+    `${state.time.toFixed(2)}<span class="sep">/</span>${project.duration.toFixed(2)}s`;
   updatePlayhead($("tlBody"), project, state.time);
 }
 
@@ -1669,13 +1684,15 @@ function wireTop() {
 
 // ---- 再生操作 ----
 function wireTransport() {
-  $("btnPlay").onclick = () => { state.playing = true; };
-  $("btnStop").onclick = () => { state.playing = false; state.time = 0; drawStage(); };
+  $("btnPlay").onclick = () => { state.playing = !state.playing; updatePlayButton(); };
+  $("btnStop").onclick = () => { state.playing = false; state.time = 0; updatePlayButton(); drawStage(); };
   $("scrubber").addEventListener("input", (e) => {
     state.playing = false;
+    updatePlayButton();
     state.time = (e.target.value / 1000) * project.duration;
     drawStage();
   });
+  updatePlayButton();
 }
 
 // ---- 画像読み込み ----

@@ -49,6 +49,15 @@ writeFileSync(new URL("app.bundle.js", ROOT), bundle, "utf8");
 // 束ねたスクリプトのインライン埋め込みに差し替えて index.html を生成する。
 // → index.html は file:// ダブルクリックでそのまま動く自己完結版になる。
 let html = read("index.dev.html");
+
+// CSS も内蔵する(file:// で外部CSSが読めずレイアウトが崩れるのを防ぐ)
+const css = read("css/style.css");
+html = html.replace(
+  /<link\s+rel="stylesheet"\s+href="css\/style\.css"\s*\/>/,
+  `<style>\n${css}\n</style>`
+);
+
+// スクリプトをインライン埋め込みに差し替え
 const inlineTag = `<script>\n${bundle}\n</script>`;
 html = html.replace(
   /<script\s+type="module"\s+src="js\/app\.js"><\/script>/,
@@ -57,8 +66,8 @@ html = html.replace(
 // 自動生成の注記を <head> 直後に入れておく
 html = html.replace(
   /<head>/,
-  `<head>\n  <!-- このファイルは build.mjs による自動生成(自己完結版)。編集は js/ とindex.dev.html で行い、node build.mjs で再生成する。 -->`
+  `<head>\n  <!-- このファイルは build.mjs による自動生成(自己完結版: CSS+JS内蔵)。編集は js/・css/・index.dev.html で行い、node build.mjs で再生成する。 -->`
 );
 writeFileSync(new URL("index.html", ROOT), html, "utf8");
 
-console.log(`bundled ${order.length} modules -> app.bundle.js (${bundle.length} bytes), inlined into index.html`);
+console.log(`bundled ${order.length} modules + CSS -> index.html (self-contained, ${html.length} bytes)`);
