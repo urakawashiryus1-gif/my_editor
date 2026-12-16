@@ -101,6 +101,17 @@ function openPointMenu(x, y, layer, local, ctx) {
   addHere.onclick = () => { ctx.onAddPoint(layer.id, local); closePointMenu(); };
   menu.appendChild(addHere);
 
+  // この位置に近い中間点があれば「削除」を出す
+  const mp = layer.midpoints || [];
+  let nearIdx = -1, nd = Infinity;
+  mp.forEach((t, i) => { const d = Math.abs(t - local); if (d < nd) { nd = d; nearIdx = i; } });
+  if (mp.length > 1 && nearIdx >= 0 && nd <= 0.03) {
+    const delHere = tlEl("div", { class: "ctx-item ctx-del" });
+    delHere.textContent = `この中間点(${Math.round(mp[nearIdx] * 100)}%)を削除`;
+    delHere.onclick = () => { ctx.onDeletePoint(layer.id, nearIdx); closePointMenu(); };
+    menu.appendChild(delHere);
+  }
+
   menu.appendChild(menuHint("※ 追加後、右パネルで各ステータスの値と補間を編集"));
 
   document.body.appendChild(menu);

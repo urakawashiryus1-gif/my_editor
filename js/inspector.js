@@ -2,7 +2,8 @@
 // 中間点はアイテム共通(layer.midpoints)。各ステータスは midpoints に沿った値と、
 // 区間ごとの補間方法(interps)をステータス別に持つ(= YMM4標準の「い」)。
 import { INTERPOLATIONS, INTERP_KEYS, STATUS_KEYS, evalStatusValue,
-  ensureStatus, enableStatusAnimation, disableStatusAnimation } from "./status.js";
+  ensureStatus, enableStatusAnimation, disableStatusAnimation,
+  addMidpoint, removeMidpoint } from "./status.js";
 import { EASING_NAMES } from "./easing.js";
 
 const STATUS_DEFS = [
@@ -83,14 +84,80 @@ function currentLocal(layer, ctx) {
   return Math.min(1, Math.max(0, (t - layer.start) / dur));
 }
 
-// ---- 中間点の概況(アイテム共通) ----
+// ---- 中間点の管理(アイテム共通): 現在位置の表示 + 追加/削除 ----
 function renderMidpointBar(parent, layer, ctx) {
-  const info = el("div", { class: "mp-info" });
+  const local = currentLocal(layer, ctx);
+  const dur = Math.max(1e-6, layer.end - layer.start);
+  const localSec = (ctx.state ? ctx.state.time : layer.start) - layer.start;
+
+  // 現在位置のライブ表示(再生ヘッドがこのアイテム内のどこか)
+  const live = el("div", { class: "mp-live", id: "mpLive" });
+  live.textContent = livePosText(layer, ctx);
+  parent.appendChild(live);
+
   const enabledCount = STATUS_KEYS.filter((k) => layer.status[k] && layer.status[k].enabled).length;
+  const info = el("div", { class: "mp-info" });
   info.textContent = enabledCount === 0
     ? "どのステータスもアニメ無効（一定値）。各行の「◆」で現在位置に中間点を打つと段階変化できます。"
     : `中間点 ${layer.midpoints.length} 個 / アニメ有効 ${enabledCount} 項目`;
   parent.appendChild(info);
+
+  // 中間点チップ一覧(位置% + 削除)
+  const bar = el("div", { class: "mp-bar" });
+  layer.midpoints.forEach((t, i) => {
+    const chip = el("div", { class: "mp-chip" + (Math.abs(t - local) < 0.01 ? " near" : "") });
+    chip.textContent = `${Math.round(t * 100)}%`;
+    chip.title = `中間点 ${i + 1}（${(t * dur).toFixed(2)}s）`;
+    if (layer.midpoints.length > 1) {
+      const x = el("span", { class: "mp-chip-x", title: "この中間点を削除" });
+      x.textContent = "×";
+      x.onclick = (e) => {
+        e.stopPropagation();
+        removeMidpoint(layer, i);
+        ctx.onRebuild ? ctx.onRebuild() : ctx.onChange();
+      };
+      chip.appendChild(x);
+    }
+    bar.appendChild(chip);
+  });
+  parent.appendChild(bar);
+
+  // 追加/削除ボタン
+  const actions = el("div", { class: "mp-actions" });
+  const add = el("button", { class: "btn btn-xs" });
+  add.textContent = `＋ 現在位置(${Math.round(local * 100)}%)に中間点`;
+  add.onclick = () => {
+    const l2 = currentLocal(layer, ctx); // クリック時点で取り直し(再生位置移動後も正しい)
+    const idx = addMidpoint(layer, l2);
+    if (idx < 0) { ctx.toast && ctx.toast(`現在位置(${Math.round(l2 * 100)}%)には既に中間点があります`); return; }
+    ctx.onRebuild ? ctx.onRebuild() : ctx.onChange();
+  };
+  actions.appendChild(add);
+
+  // 現在位置に最も近い中間点を削除
+  const delNear = el("button", { class: "btn btn-xs btn-del" });
+  delNear.textContent = "現在位置の中間点を削除";
+  delNear.onclick = () => {
+    if (layer.midpoints.length <= 1) { ctx.toast && ctx.toast("中間点は1つ以上必要です"); return; }
+    const l2 = currentLocal(layer, ctx);
+    let best = 0, bd = Infinity;
+    layer.midpoints.forEach((t, i) => { const d = Math.abs(t - l2); if (d < bd) { bd = d; best = i; } });
+    if (bd > 0.02) { ctx.toast && ctx.toast("現在位置の近くに中間点がありません"); return; }
+    removeMidpoint(layer, best);
+    ctx.onRebuild ? ctx.onRebuild() : ctx.onChange();
+  };
+  actions.appendChild(delNear);
+  parent.appendChild(actions);
+}
+
+// 現在の再生ヘッド位置を、このアイテム基準で言語化
+function livePosText(layer, ctx) {
+  const time = ctx.state ? ctx.state.time : 0;
+  const inRange = time >= layer.start && time <= layer.end;
+  const local = currentLocal(layer, ctx);
+  const sec = (time - layer.start);
+  if (!inRange) return `再生位置 ${time.toFixed(2)}s（このアイテムの範囲外）`;
+  return `再生位置 ${time.toFixed(2)}s ／ アイテム内 ${sec.toFixed(2)}s（${Math.round(local * 100)}%）`;
 }
 
 // 現在の再生位置 local を「クリック時点」で取り直すヘルパ(再生位置移動後のズレ防止)
