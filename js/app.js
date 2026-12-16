@@ -3,6 +3,7 @@ import { renderFrame } from "./renderer.js";
 import { PRESETS, CATEGORIES, getPreset } from "./presets.js";
 import { renderInspector } from "./inspector.js";
 import { renderTimeline, updatePlayhead } from "./timeline.js";
+import { evalPoints } from "./status.js";
 import { GIFEncoder } from "./gif-encoder.js";
 import { ZipBuilder } from "./zip.js";
 
@@ -87,10 +88,13 @@ function buildLibrary() {
 function addPreset(id) {
   const preset = getPreset(id);
   if (!preset) return;
-  const built = preset.build(project.width / 2, project.height / 2);
-  // プリセットの尺を現在のプロジェクト長に合わせて配置(先頭に積む)
-  for (const l of built.layers) project.layers.push(l);
-  // パラメータ定義を蓄積(複数プリセット追加に対応)
+  const built = preset.build();
+  // 既存レイヤーと重ならないよう row(層) をずらして積む
+  const baseRow = project.layers.reduce((m, l) => Math.max(m, l.row || 0), -1) + 1;
+  for (const l of built.layers) {
+    l.row = (l.row || 0) + baseRow;
+    project.layers.push(l);
+  }
   state.activePresetParams.push(...built.params.map((p) => ({ ...p, presetId: id })));
   state.selectedId = built.layers[0].id;
   toast(`「${preset.name}」を追加しました`);
@@ -108,16 +112,32 @@ function presetContextFor(layer) {
   return { params };
 }
 
-// ---- 全体リフレッシュ ----
-function refresh() {
-  renderTimeline($("tlBody"), project, state, {
+// タイムライン用コールバック(共通)
+function timelineCtx() {
+  return {
     onSelect: (id) => { state.selectedId = id; refresh(); },
     onChange: () => drawInspectorAndStage(),
     onToggleHidden: (id) => {
       const l = project.layers.find((x) => x.id === id);
       if (l) { l.hidden = !l.hidden; refresh(); }
     },
-  });
+    onAddPoint: (id, key, local) => {
+      const l = project.layers.find((x) => x.id === id);
+      if (!l) return;
+      if (!l.status[key]) l.status[key] = [{ t: 0, v: 0, interp: "linear" }];
+      const pts = l.status[key];
+      const v = evalPoints(pts, local);
+      pts.push({ t: Math.round(local * 1000) / 1000, v, interp: "linear" });
+      pts.sort((a, b) => a.t - b.t);
+      toast("中間点を追加しました");
+      refresh();
+    },
+  };
+}
+
+// ---- 全体リフレッシュ ----
+function refresh() {
+  renderTimeline($("tlBody"), project, state, timelineCtx());
   drawInspectorAndStage();
 }
 
@@ -125,6 +145,7 @@ function drawInspectorAndStage() {
   const layer = selectedLayer();
   renderInspector($("inspectorBody"), layer, {
     preset: layer ? presetContextFor(layer) : null,
+    project, state,
     onChange: () => { drawStage(); updateBarsLight(); },
     onDelete: (id) => {
       project.layers = project.layers.filter((l) => l.id !== id);
@@ -132,21 +153,34 @@ function drawInspectorAndStage() {
       if (state.selectedId === id) state.selectedId = project.layers[0]?.id || null;
       refresh();
     },
+    onDuplicate: (id) => duplicateLayer(id),
     requestImage: (cb) => requestImage(cb),
   });
   drawStage();
 }
 
+// レイヤー複製(ステータス/tracksを深くコピー)
+function duplicateLayer(id) {
+  const src = project.layers.find((l) => l.id === id);
+  if (!src) return;
+  const copy = JSON.parse(JSON.stringify(src));
+  copy.id = "L" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  copy.name = src.name + " (複製)";
+  copy.row = project.layers.reduce((m, l) => Math.max(m, l.row || 0), 0) + 1;
+  project.layers.push(copy);
+  // プリセットパラメータ定義も複製(新IDに付け替え)
+  const dupParams = state.activePresetParams
+    .filter((p) => p.layer === id)
+    .map((p) => ({ ...p, layer: copy.id }));
+  state.activePresetParams.push(...dupParams);
+  state.selectedId = copy.id;
+  toast("レイヤーを複製しました");
+  refresh();
+}
+
 // タイムラインのバー位置だけ軽く更新(尺変更時)
 function updateBarsLight() {
-  renderTimeline($("tlBody"), project, state, {
-    onSelect: (id) => { state.selectedId = id; refresh(); },
-    onChange: () => drawInspectorAndStage(),
-    onToggleHidden: (id) => {
-      const l = project.layers.find((x) => x.id === id);
-      if (l) { l.hidden = !l.hidden; refresh(); }
-    },
-  });
+  renderTimeline($("tlBody"), project, state, timelineCtx());
 }
 
 // ---- 再生/一時停止アイコン ----

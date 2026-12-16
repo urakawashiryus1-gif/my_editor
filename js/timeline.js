@@ -1,54 +1,106 @@
-// timeline.js — タイムラインUI。レイヤーをバーで表示、選択/尺調整/移動に対応。
+// timeline.js — タイムラインUI。
+//  - レイヤーを row(層)順に表示、アイテム色でバー描画
+//  - バー本体ドラッグ=移動 / 端ドラッグ=尺変更(ロック時は不可)
+//  - バー右クリック=中間点メニュー(常設ステータスのどれに点を打つか選ぶ)
+import { STATUS_MENU } from "./status-menu.js";
+
 export function renderTimeline(body, project, state, ctx) {
-  // ctx: { onSelect(id), onChange(), onToggleHidden(id) }
+  // ctx: { onSelect(id), onChange(), onToggleHidden(id), onAddPoint(id, statusKey, local) }
   body.innerHTML = "";
   const dur = project.duration;
 
-  for (const layer of project.layers) {
-    const row = document.createElement("div");
-    row.className = "tl-row";
+  const ordered = [...project.layers].sort((a, b) => (a.row || 0) - (b.row || 0));
 
-    const label = document.createElement("div");
-    label.className = "tl-label";
-    const eye = document.createElement("span");
-    eye.className = "eye";
+  for (const layer of ordered) {
+    const row = tlEl("div", { class: "tl-row" });
+
+    const label = tlEl("div", { class: "tl-label" });
+    const eye = tlEl("span", { class: "eye" });
     eye.textContent = layer.hidden ? "🙈" : "👁";
+    eye.title = "表示/非表示";
     eye.onclick = (e) => { e.stopPropagation(); ctx.onToggleHidden(layer.id); };
-    const name = document.createElement("span");
-    name.textContent = layer.name;
-    label.append(eye, name);
+    const lock = tlEl("span", { class: "eye" });
+    lock.textContent = layer.locked ? "🔒" : "🔓";
+    lock.title = "ロック";
+    lock.onclick = (e) => { e.stopPropagation(); layer.locked = !layer.locked; ctx.onChange(); };
+    const dot = tlEl("span", { class: "row-dot" }); dot.style.background = layer.color || "#5570e8";
+    const name = document.createElement("span"); name.textContent = `${layer.row ?? 0}: ${layer.name}`;
+    label.append(eye, lock, dot, name);
     label.onclick = () => ctx.onSelect(layer.id);
 
-    const track = document.createElement("div");
-    track.className = "tl-track";
-
-    const bar = document.createElement("div");
-    bar.className = "tl-bar" + (state.selectedId === layer.id ? " selected" : "");
-    const left = (layer.start / dur) * 100;
-    const width = ((layer.end - layer.start) / dur) * 100;
-    bar.style.left = left + "%";
-    bar.style.width = width + "%";
+    const track = tlEl("div", { class: "tl-track" });
+    const bar = tlEl("div", { class: "tl-bar" + (state.selectedId === layer.id ? " selected" : "") });
+    bar.style.left = (layer.start / dur) * 100 + "%";
+    bar.style.width = ((layer.end - layer.start) / dur) * 100 + "%";
+    bar.style.background = barGradient(layer.color || "#5570e8");
     bar.textContent = layer.name;
     bar.onclick = () => ctx.onSelect(layer.id);
 
-    const hL = document.createElement("div"); hL.className = "tl-handle left";
-    const hR = document.createElement("div"); hR.className = "tl-handle right";
-    bar.append(hL, hR);
+    // 中間点マーカー(全ステータスの点を小さく重ねて表示)
+    renderPointMarkers(bar, layer);
 
+    const hL = tlEl("div", { class: "tl-handle left" });
+    const hR = tlEl("div", { class: "tl-handle right" });
+    bar.append(hL, hR);
     setupDrag(bar, hL, hR, track, layer, project, ctx);
+
+    // 右クリックで中間点メニュー
+    bar.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      ctx.onSelect(layer.id);
+      const rect = track.getBoundingClientRect();
+      const globalSec = ((e.clientX - rect.left) / rect.width) * dur;
+      const local = tlClamp01((globalSec - layer.start) / Math.max(1e-6, layer.end - layer.start));
+      openPointMenu(e.clientX, e.clientY, layer, local, ctx);
+    });
 
     track.appendChild(bar);
     row.append(label, track);
     body.appendChild(row);
   }
 
-  // プレイヘッド
-  const head = document.createElement("div");
-  head.className = "tl-playhead";
-  head.id = "tlPlayhead";
+  const head = tlEl("div", { class: "tl-playhead" }); head.id = "tlPlayhead";
   body.appendChild(head);
   updatePlayhead(body, project, state.time);
 }
+
+function renderPointMarkers(bar, layer) {
+  const s = layer.status || {};
+  for (const key of Object.keys(s)) {
+    const pts = s[key];
+    if (!pts || pts.length < 2) continue;
+    for (const pt of pts) {
+      const m = tlEl("div", { class: "pt-marker" });
+      m.style.left = (pt.t * 100) + "%";
+      m.title = `${key} @ ${Math.round(pt.t * 100)}%`;
+      bar.appendChild(m);
+    }
+  }
+}
+
+// 右クリックメニュー(どのステータスに中間点を打つか)
+function openPointMenu(x, y, layer, local, ctx) {
+  closePointMenu();
+  const menu = tlEl("div", { class: "ctx-menu" });
+  menu.id = "ctxMenu";
+  const title = tlEl("div", { class: "ctx-title" });
+  title.textContent = `中間点を追加 (位置 ${Math.round(local * 100)}%)`;
+  menu.appendChild(title);
+  for (const [key, label] of STATUS_MENU) {
+    const item = tlEl("div", { class: "ctx-item" });
+    item.textContent = label;
+    item.onclick = () => { ctx.onAddPoint(layer.id, key, local); closePointMenu(); };
+    menu.appendChild(item);
+  }
+  document.body.appendChild(menu);
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = Math.min(x, vw - rect.width - 8) + "px";
+  menu.style.top = Math.min(y, vh - rect.height - 8) + "px";
+  setTimeout(() => document.addEventListener("mousedown", onDocDown, { once: true }), 0);
+}
+function onDocDown(e) { if (!e.target.closest || !e.target.closest("#ctxMenu")) closePointMenu(); }
+function closePointMenu() { const m = document.getElementById("ctxMenu"); if (m) m.remove(); }
 
 export function updatePlayhead(body, project, time) {
   const head = body.querySelector("#tlPlayhead");
@@ -58,42 +110,54 @@ export function updatePlayhead(body, project, time) {
   const rowRect = firstTrack.getBoundingClientRect();
   const bodyRect = body.getBoundingClientRect();
   const offsetLeft = rowRect.left - bodyRect.left + body.scrollLeft;
-  const px = offsetLeft + (time / project.duration) * rowRect.width;
-  head.style.left = px + "px";
+  head.style.left = offsetLeft + (time / project.duration) * rowRect.width + "px";
 }
 
 function setupDrag(bar, hL, hR, track, layer, project, ctx) {
   let mode = null, startX = 0, origStart = 0, origEnd = 0;
   const dur = project.duration;
-
   const down = (m) => (e) => {
+    if (layer.locked) return;
+    if (e.button !== 0) return; // 左クリックのみ
     e.preventDefault(); e.stopPropagation();
-    mode = m; startX = e.clientX;
-    origStart = layer.start; origEnd = layer.end;
+    mode = m; startX = e.clientX; origStart = layer.start; origEnd = layer.end;
     document.addEventListener("mousemove", move);
     document.addEventListener("mouseup", up);
   };
   const move = (e) => {
     const rect = track.getBoundingClientRect();
-    const deltaSec = ((e.clientX - startX) / rect.width) * dur;
+    const delta = ((e.clientX - startX) / rect.width) * dur;
     if (mode === "move") {
       const len = origEnd - origStart;
-      let ns = origStart + deltaSec;
-      ns = Math.max(0, Math.min(dur - len, ns));
+      let ns = Math.max(0, Math.min(dur - len, origStart + delta));
       layer.start = ns; layer.end = ns + len;
     } else if (mode === "left") {
-      layer.start = Math.max(0, Math.min(layer.end - 0.1, origStart + deltaSec));
+      layer.start = Math.max(0, Math.min(layer.end - 0.1, origStart + delta));
     } else if (mode === "right") {
-      layer.end = Math.min(dur, Math.max(layer.start + 0.1, origEnd + deltaSec));
+      layer.end = Math.min(dur, Math.max(layer.start + 0.1, origEnd + delta));
     }
     ctx.onChange();
   };
-  const up = () => {
-    mode = null;
-    document.removeEventListener("mousemove", move);
-    document.removeEventListener("mouseup", up);
-  };
+  const up = () => { mode = null; document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); };
   bar.addEventListener("mousedown", down("move"));
   hL.addEventListener("mousedown", down("left"));
   hR.addEventListener("mousedown", down("right"));
+}
+
+function barGradient(hex) {
+  return `linear-gradient(180deg, ${lighten(hex, 18)}, ${hex})`;
+}
+function lighten(hex, amt) {
+  const c = hex.replace("#", "");
+  const n = c.length === 3 ? c.split("").map((x) => x + x).join("") : c;
+  let r = parseInt(n.slice(0, 2), 16), g = parseInt(n.slice(2, 4), 16), b = parseInt(n.slice(4, 6), 16);
+  r = Math.min(255, r + amt); g = Math.min(255, g + amt); b = Math.min(255, b + amt);
+  return `rgb(${r},${g},${b})`;
+}
+function tlClamp01(v) { return Math.min(1, Math.max(0, isNaN(v) ? 0 : v)); }
+function tlEl(tag, attrs) {
+  const e = document.createElement(tag);
+  if (attrs && attrs.class) e.className = attrs.class;
+  if (attrs && attrs.id) e.id = attrs.id;
+  return e;
 }
