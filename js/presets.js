@@ -5,19 +5,70 @@
 //
 // 分類(category): composed / effect / transition / motion / style
 
-import { defaultStatus } from "./status.js";
+import { STATUS_KEYS, INTERPOLATIONS } from "./status.js";
 
 let uid = 0;
 const nid = () => `L${++uid}_${Math.random().toString(36).slice(2, 6)}`;
 
-// 中間点ユーティリティ: 値一定 / 2点アニメ
-const hold = (v) => [{ t: 0, v, interp: "linear" }];
+// オーサリング用ヘルパ: ステータスごとのキーフレームを宣言し、
+// layer() が「アイテム共通の中間点(midpoints) + 各ステータスの values/interps」に compile する。
+//   hold(v)                → 値一定(キーフレーム1点 @t=0)
+//   anim(v0, v1, interp, t0, t1) → t0→t1 で v0→v1(区間 t1 の補間が interp)
+const hold = (v) => [{ t: 0, v }];
 const anim = (v0, v1, interp = "linear", t0 = 0, t1 = 1) => [
-  { t: t0, v: v0, interp: "linear" },
+  { t: t0, v: v0 },
   { t: t1, v: v1, interp },
 ];
 
+const STATUS_DEFAULT = { x: 0, y: 0, z: 0, opacity: 100, scale: 100, aspect: 100, angle: 0 };
+
+// ステータス別キーフレーム(authoring)を、共通midpoints + 各values/interpsへ変換
+function compileStatus(authored) {
+  authored = authored || {};
+  // 1) 全ステータスのキーフレーム時刻の和集合を midpoints にする(0 は必ず含む)
+  const times = new Set([0]);
+  for (const key of STATUS_KEYS) {
+    const kf = authored[key];
+    if (kf) for (const k of kf) times.add(round3(k.t));
+  }
+  const midpoints = [...times].sort((a, b) => a - b);
+
+  // 2) 各ステータスを midpoints に合わせて評価(線形保持)
+  const status = {};
+  for (const key of STATUS_KEYS) {
+    const kf = (authored[key] && authored[key].length) ? sortKf(authored[key]) : [{ t: 0, v: STATUS_DEFAULT[key] }];
+    const values = [];
+    const interps = [];
+    midpoints.forEach((t, i) => {
+      values.push(sampleKf(kf, t));
+      if (i === 0) { interps.push(null); return; }
+      // 区間[midpoints[i-1], t] の補間 = この時刻が一致するキーフレームの interp(無ければ linear)
+      const exact = kf.find((k) => round3(k.t) === t);
+      interps.push((exact && exact.interp) ? exact.interp : "linear");
+    });
+    status[key] = { values, interps };
+  }
+  return { midpoints, status };
+}
+function sortKf(kf) { return [...kf].sort((a, b) => a.t - b.t); }
+function sampleKf(kf, t) {
+  if (t <= kf[0].t) return kf[0].v;
+  if (t >= kf[kf.length - 1].t) return kf[kf.length - 1].v;
+  for (let i = 0; i < kf.length - 1; i++) {
+    const a = kf[i], b = kf[i + 1];
+    if (t >= a.t && t <= b.t) {
+      const span = Math.max(1e-6, b.t - a.t);
+      const raw = (t - a.t) / span;
+      const fn = (INTERPOLATIONS[b.interp] || INTERPOLATIONS.linear).fn;
+      return a.v + (b.v - a.v) * fn(raw);
+    }
+  }
+  return kf[kf.length - 1].v;
+}
+const round3 = (v) => Math.round(v * 1000) / 1000;
+
 function layer(opts) {
+  const { midpoints, status } = compileStatus(opts.status);
   return {
     id: nid(),
     name: opts.name,
@@ -33,7 +84,8 @@ function layer(opts) {
     flipH: false,
     fadeIn: opts.fadeIn ?? 0,
     fadeOut: opts.fadeOut ?? 0,
-    status: Object.assign(defaultStatus(0, 0), opts.status || {}),
+    midpoints,
+    status,
     props: opts.props || {},
     tracks: opts.tracks || [],
     effects: [],
@@ -213,31 +265,90 @@ export const PRESETS = [
     },
   },
 
-  // 7) 単体素材: 画像 / テキスト / 四角形(土台テスト用の素のパーツ)
+  // ===== 基本素材(素のパーツ。常設ステータスだけで動かせる) =====
+  {
+    id: "basic-rect",
+    name: "四角形",
+    category: "basic",
+    desc: "塗り/枠/角丸/色を設定できる基本の四角形。",
+    build() {
+      const r = layer({
+        name: "四角形", type: "rect", start: 0, end: 4, row: 0, color: "#4fd1c5",
+        props: { w: 300, h: 200, radius: 0, fill: true, color: "#4fd1c5",
+          strokeWidth: 0, strokeColor: "#ffffff" },
+      });
+      return {
+        layers: [r],
+        params: [
+          { layer: r.id, prop: "w", label: "幅", type: "number", min: 1, max: 4096 },
+          { layer: r.id, prop: "h", label: "高さ", type: "number", min: 1, max: 4096 },
+          { layer: r.id, prop: "radius", label: "角丸", type: "number", min: 0, max: 2000 },
+          { layer: r.id, prop: "fill", label: "塗りつぶす", type: "checkbox" },
+          { layer: r.id, prop: "color", label: "塗りの色", type: "color" },
+          { layer: r.id, prop: "strokeWidth", label: "枠の太さ", type: "number", min: 0, max: 200 },
+          { layer: r.id, prop: "strokeColor", label: "枠の色", type: "color" },
+        ],
+      };
+    },
+  },
+  {
+    id: "basic-circle",
+    name: "円 / 楕円",
+    category: "basic",
+    desc: "塗り/枠/色を設定できる基本の円・楕円。幅と高さで楕円に。",
+    build() {
+      const c = layer({
+        name: "円", type: "ellipse", start: 0, end: 4, row: 0, color: "#f472b6",
+        props: { w: 220, h: 220, fill: true, color: "#f472b6",
+          strokeWidth: 0, strokeColor: "#ffffff" },
+      });
+      return {
+        layers: [c],
+        params: [
+          { layer: c.id, prop: "w", label: "幅", type: "number", min: 1, max: 4096 },
+          { layer: c.id, prop: "h", label: "高さ", type: "number", min: 1, max: 4096 },
+          { layer: c.id, prop: "fill", label: "塗りつぶす", type: "checkbox" },
+          { layer: c.id, prop: "color", label: "塗りの色", type: "color" },
+          { layer: c.id, prop: "strokeWidth", label: "枠の太さ", type: "number", min: 0, max: 200 },
+          { layer: c.id, prop: "strokeColor", label: "枠の色", type: "color" },
+        ],
+      };
+    },
+  },
   {
     id: "plain-text",
-    name: "テキスト(単体)",
-    category: "composed",
-    desc: "常設ステータスだけで動かせる素のテキスト。中間点の練習に最適。",
+    name: "テキスト",
+    category: "basic",
+    desc: "フォント/サイズ/色/装飾を設定できる基本のテキスト。",
     build() {
       const txt = layer({
         name: "テキスト", type: "text", start: 0, end: 4, row: 0, color: "#8aa0ff",
-        props: { fontSize: 48, color: "#ffffff", bold: true, align: "center", text: "テキスト" },
+        props: { fontSize: 48, color: "#ffffff", bold: false, align: "center",
+          font: "sans-serif", lineHeight: 1.4, strokeWidth: 0, strokeColor: "#000000",
+          text: "テキスト" },
       });
       return {
         layers: [txt],
         params: [
           { layer: txt.id, prop: "text", label: "本文", type: "textarea" },
-          { layer: txt.id, prop: "fontSize", label: "文字サイズ", type: "number", min: 8, max: 200 },
+          { layer: txt.id, prop: "fontSize", label: "文字サイズ", type: "number", min: 8, max: 400 },
+          { layer: txt.id, prop: "font", label: "フォント", type: "select",
+            options: [["sans-serif","ゴシック"],["serif","明朝"],["monospace","等幅"]] },
+          { layer: txt.id, prop: "align", label: "文字揃え", type: "select",
+            options: [["center","中央"],["left","左"],["right","右"]] },
+          { layer: txt.id, prop: "lineHeight", label: "行の高さ", type: "number", min: 0.5, max: 4, step: 0.1 },
+          { layer: txt.id, prop: "bold", label: "太字", type: "checkbox" },
           { layer: txt.id, prop: "color", label: "文字色", type: "color" },
+          { layer: txt.id, prop: "strokeWidth", label: "縁取りの太さ", type: "number", min: 0, max: 40 },
+          { layer: txt.id, prop: "strokeColor", label: "縁取りの色", type: "color" },
         ],
       };
     },
   },
   {
     id: "plain-image",
-    name: "画像(単体)",
-    category: "composed",
+    name: "画像",
+    category: "basic",
     desc: "PCから読み込んだ画像を常設ステータスで動かす素の素材。",
     build() {
       const img = layer({
@@ -257,7 +368,8 @@ export const PRESETS = [
 ];
 
 export const CATEGORIES = {
-  composed: "合成/単体",
+  basic: "基本素材",
+  composed: "合成/演出",
   effect: "エフェクト",
   transition: "トランジション",
   motion: "モーション",

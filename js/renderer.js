@@ -77,6 +77,20 @@ const drawers = {
     }
   },
 
+  // 円 / 楕円
+  ellipse(ctx, layer, time, g) {
+    const p = (k) => evalProp(layer, k, time);
+    const w = p("w"), h = p("h");
+    ctx.beginPath();
+    ctx.ellipse(0, 0, Math.max(0.1, w / 2), Math.max(0.1, h / 2), 0, 0, Math.PI * 2);
+    if (p("fill")) { ctx.fillStyle = layer.props.color || "#4fd1c5"; ctx.fill(); }
+    if (p("strokeWidth") > 0) {
+      ctx.lineWidth = p("strokeWidth");
+      ctx.strokeStyle = layer.props.strokeColor || "#ffffff";
+      ctx.stroke();
+    }
+  },
+
   text(ctx, layer, time, g) {
     const p = (k) => evalProp(layer, k, time);
     const size = p("fontSize");

@@ -1,11 +1,10 @@
 // timeline.js — タイムラインUI。
 //  - レイヤーを row(層)順に表示、アイテム色でバー描画
 //  - バー本体ドラッグ=移動 / 端ドラッグ=尺変更(ロック時は不可)
-//  - バー右クリック=中間点メニュー(常設ステータスのどれに点を打つか選ぶ)
-import { STATUS_MENU } from "./status-menu.js";
+//  - バー右クリック=その位置にアイテム共通の中間点を追加
 
 export function renderTimeline(body, project, state, ctx) {
-  // ctx: { onSelect(id), onChange(), onToggleHidden(id), onAddPoint(id, statusKey, local) }
+  // ctx: { onSelect(id), onChange(), onToggleHidden(id), onAddPoint(id, local) }
   body.innerHTML = "";
   const dur = project.duration;
 
@@ -36,7 +35,7 @@ export function renderTimeline(body, project, state, ctx) {
     bar.textContent = layer.name;
     bar.onclick = () => ctx.onSelect(layer.id);
 
-    // 中間点マーカー(全ステータスの点を小さく重ねて表示)
+    // 中間点マーカー(共通中間点を菱形で表示)
     renderPointMarkers(bar, layer);
 
     const hL = tlEl("div", { class: "tl-handle left" });
@@ -44,7 +43,7 @@ export function renderTimeline(body, project, state, ctx) {
     bar.append(hL, hR);
     setupDrag(bar, hL, hR, track, layer, project, ctx);
 
-    // 右クリックで中間点メニュー
+    // 右クリックで中間点を追加(その位置にアイテム共通の中間点を1つ)
     bar.addEventListener("contextmenu", (e) => {
       e.preventDefault();
       ctx.onSelect(layer.id);
@@ -65,33 +64,32 @@ export function renderTimeline(body, project, state, ctx) {
 }
 
 function renderPointMarkers(bar, layer) {
-  const s = layer.status || {};
-  for (const key of Object.keys(s)) {
-    const pts = s[key];
-    if (!pts || pts.length < 2) continue;
-    for (const pt of pts) {
-      const m = tlEl("div", { class: "pt-marker" });
-      m.style.left = (pt.t * 100) + "%";
-      m.title = `${key} @ ${Math.round(pt.t * 100)}%`;
-      bar.appendChild(m);
-    }
+  const mp = layer.midpoints || [];
+  if (mp.length < 2) return; // 中間点が実質ある場合のみ表示
+  for (const t of mp) {
+    const m = tlEl("div", { class: "pt-marker" });
+    m.style.left = (t * 100) + "%";
+    m.title = `中間点 @ ${Math.round(t * 100)}%`;
+    bar.appendChild(m);
   }
 }
 
-// 右クリックメニュー(どのステータスに中間点を打つか)
+// 右クリックメニュー(中間点を追加)
 function openPointMenu(x, y, layer, local, ctx) {
   closePointMenu();
   const menu = tlEl("div", { class: "ctx-menu" });
   menu.id = "ctxMenu";
   const title = tlEl("div", { class: "ctx-title" });
-  title.textContent = `中間点を追加 (位置 ${Math.round(local * 100)}%)`;
+  title.textContent = "中間点";
   menu.appendChild(title);
-  for (const [key, label] of STATUS_MENU) {
-    const item = tlEl("div", { class: "ctx-item" });
-    item.textContent = label;
-    item.onclick = () => { ctx.onAddPoint(layer.id, key, local); closePointMenu(); };
-    menu.appendChild(item);
-  }
+
+  const addHere = tlEl("div", { class: "ctx-item" });
+  addHere.textContent = `この位置(${Math.round(local * 100)}%)に中間点を追加`;
+  addHere.onclick = () => { ctx.onAddPoint(layer.id, local); closePointMenu(); };
+  menu.appendChild(addHere);
+
+  menu.appendChild(menuHint("※ 追加後、右パネルで各ステータスの値と補間を編集"));
+
   document.body.appendChild(menu);
   const vw = window.innerWidth, vh = window.innerHeight;
   const rect = menu.getBoundingClientRect();
@@ -99,6 +97,7 @@ function openPointMenu(x, y, layer, local, ctx) {
   menu.style.top = Math.min(y, vh - rect.height - 8) + "px";
   setTimeout(() => document.addEventListener("mousedown", onDocDown, { once: true }), 0);
 }
+function menuHint(text) { const h = tlEl("div", { class: "ctx-hint" }); h.textContent = text; return h; }
 function onDocDown(e) { if (!e.target.closest || !e.target.closest("#ctxMenu")) closePointMenu(); }
 function closePointMenu() { const m = document.getElementById("ctxMenu"); if (m) m.remove(); }
 
