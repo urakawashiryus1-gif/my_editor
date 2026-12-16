@@ -3,7 +3,7 @@ import { renderFrame } from "./renderer.js";
 import { PRESETS, CATEGORIES, getPreset } from "./presets.js";
 import { renderInspector } from "./inspector.js";
 import { renderTimeline, updatePlayhead } from "./timeline.js";
-import { evalPoints } from "./status.js";
+import { addMidpoint } from "./status.js";
 import { GIFEncoder } from "./gif-encoder.js";
 import { ZipBuilder } from "./zip.js";
 
@@ -121,14 +121,11 @@ function timelineCtx() {
       const l = project.layers.find((x) => x.id === id);
       if (l) { l.hidden = !l.hidden; refresh(); }
     },
-    onAddPoint: (id, key, local) => {
+    onAddPoint: (id, local) => {
       const l = project.layers.find((x) => x.id === id);
       if (!l) return;
-      if (!l.status[key]) l.status[key] = [{ t: 0, v: 0, interp: "linear" }];
-      const pts = l.status[key];
-      const v = evalPoints(pts, local);
-      pts.push({ t: Math.round(local * 1000) / 1000, v, interp: "linear" });
-      pts.sort((a, b) => a.t - b.t);
+      const idx = addMidpoint(l, local);
+      if (idx < 0) { toast("その位置には既に中間点があります"); return; }
       toast("中間点を追加しました");
       refresh();
     },
@@ -147,6 +144,8 @@ function drawInspectorAndStage() {
     preset: layer ? presetContextFor(layer) : null,
     project, state,
     onChange: () => { drawStage(); updateBarsLight(); },
+    onRebuild: () => refresh(),   // 中間点の増減など、パネルの行数が変わる操作で全再構築
+    toast: (m) => toast(m),
     onDelete: (id) => {
       project.layers = project.layers.filter((l) => l.id !== id);
       state.activePresetParams = state.activePresetParams.filter((p) => p.layer !== id);

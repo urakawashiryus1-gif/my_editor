@@ -1,8 +1,10 @@
-// inspector.js — 右の詳細設定パネル(YMM4風: 全般 + 常設ステータス + 中間点 + 固有設定)。
-import { INTERPOLATIONS, INTERP_KEYS, evalPoints } from "./status.js";
+// inspector.js — 右の詳細設定パネル(YMM4風: 全般 + 常設ステータス + 共通中間点 + 固有設定)。
+// 中間点はアイテム共通(layer.midpoints)。各ステータスは midpoints に沿った値と、
+// 区間ごとの補間方法(interps)をステータス別に持つ(= YMM4標準の「い」)。
+import { INTERPOLATIONS, INTERP_KEYS, STATUS_KEYS, evalStatusValue,
+  ensureStatus, addMidpoint, removeMidpoint, moveMidpoint } from "./status.js";
 import { EASING_NAMES } from "./easing.js";
 
-// 常設ステータスの定義(表示順・ラベル・範囲・単位)
 const STATUS_DEFS = [
   { key: "x", label: "X座標", step: 1, unit: "px" },
   { key: "y", label: "Y座標", step: 1, unit: "px" },
@@ -14,17 +16,17 @@ const STATUS_DEFS = [
 ];
 
 export function renderInspector(container, layer, ctx) {
-  // ctx: { onChange(), onDelete(id), requestImage(cb), preset, project, state }
+  // ctx: { onChange(), onDelete(id), onDuplicate(id), requestImage(cb), preset, project, state }
   container.innerHTML = "";
   if (!layer) {
     container.innerHTML = '<p class="placeholder">素材を選択すると詳細がここに表示されます。</p>';
     return;
   }
+  ensureStatus(layer);
 
   // ===== 全般 =====
   const gen = section("全般");
   rowText(gen, "名前", layer, "name", ctx);
-  // 開始/長さ(秒 + フレーム表示)
   const fps = ctx.project ? ctx.project.fps : 30;
   rowNumber(gen, "開始(秒)", layer, "start", { min: 0, step: 0.1 }, ctx);
   const lenRow = rowWrap(gen, `長さ(秒) / ${Math.round((layer.end - layer.start) * fps)}フレーム`);
@@ -43,18 +45,20 @@ export function renderInspector(container, layer, ctx) {
   rowTextarea(gen, "備考", layer, "note", ctx);
   container.appendChild(gen);
 
-  // ===== 描画(常設ステータス + 中間点) =====
+  // ===== 中間点(アイテム共通) =====
+  const mpSec = section("中間点");
+  renderMidpointBar(mpSec, layer, ctx);
+  container.appendChild(mpSec);
+
+  // ===== 描画(常設ステータス) =====
   const draw = section("描画 / 常設ステータス");
   const local = currentLocal(layer, ctx);
-  for (const def of STATUS_DEFS) {
-    renderStatusRow(draw, layer, def, local, ctx);
-  }
-  // フェード(秒数のみ)
+  for (const def of STATUS_DEFS) renderStatusRow(draw, layer, def, local, ctx);
   rowNumber(draw, "フェードイン(秒)", layer, "fadeIn", { min: 0, step: 0.1 }, ctx);
   rowNumber(draw, "フェードアウト(秒)", layer, "fadeOut", { min: 0, step: 0.1 }, ctx);
   container.appendChild(draw);
 
-  // ===== プリセット調整(素材固有パラメータ) =====
+  // ===== この素材の設定(素材固有) =====
   const params = (ctx.preset && ctx.preset.params) || [];
   const mine = params.filter((p) => p.layer === layer.id);
   if (mine.length) {
@@ -65,92 +69,110 @@ export function renderInspector(container, layer, ctx) {
 
   // ===== 操作 =====
   const act = el("div", { class: "insp-actions" });
-  const del = el("button", { class: "btn btn-del btn-xs" }); del.textContent = "このレイヤーを削除";
-  del.onclick = () => ctx.onDelete(layer.id);
   const dup = el("button", { class: "btn btn-xs" }); dup.textContent = "複製";
   dup.onclick = () => ctx.onDuplicate && ctx.onDuplicate(layer.id);
+  const del = el("button", { class: "btn btn-del btn-xs" }); del.textContent = "このレイヤーを削除";
+  del.onclick = () => ctx.onDelete(layer.id);
   act.append(dup, del);
   container.appendChild(act);
 }
 
-// 現在の再生時刻を、このレイヤー内のローカル進捗(0..1)に変換
 function currentLocal(layer, ctx) {
   const t = ctx.state ? ctx.state.time : layer.start;
   const dur = Math.max(1e-6, layer.end - layer.start);
   return Math.min(1, Math.max(0, (t - layer.start) / dur));
 }
 
-// ---- 常設ステータス1項目(現在値 + 中間点一覧) ----
-function renderStatusRow(parent, layer, def, local, ctx) {
-  if (!layer.status[def.key]) layer.status[def.key] = [{ t: 0, v: 0, interp: "linear" }];
-  const points = layer.status[def.key];
+// ---- 中間点バー(共通) ----
+// 現在位置に中間点追加 / 各中間点の時刻編集・削除 / 編集対象点の選択
+function renderMidpointBar(parent, layer, ctx) {
+  const local = currentLocal(layer, ctx);
+  const info = el("div", { class: "mp-info" });
+  info.textContent = layer.midpoints.length <= 1
+    ? "中間点なし（開始→終了の1区間）。現在位置に点を追加すると段階変化できます。"
+    : `中間点 ${layer.midpoints.length} 個`;
+  parent.appendChild(info);
 
+  const bar = el("div", { class: "mp-bar" });
+  layer.midpoints.forEach((t, i) => {
+    const chip = el("div", { class: "mp-chip" + (Math.abs(t - local) < 0.02 ? " near" : "") });
+    chip.textContent = `${Math.round(t * 100)}%`;
+    chip.title = `中間点 ${i + 1}`;
+    const delBtn = el("span", { class: "mp-chip-x" }); delBtn.textContent = "×";
+    delBtn.title = "この中間点を削除";
+    delBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (layer.midpoints.length <= 1) return;
+      removeMidpoint(layer, i); ctx.onRebuild ? ctx.onRebuild() : ctx.onChange();
+    };
+    if (layer.midpoints.length > 1) chip.appendChild(delBtn);
+    bar.appendChild(chip);
+  });
+  parent.appendChild(bar);
+
+  const add = el("button", { class: "btn btn-xs" });
+  add.textContent = `◆ 現在位置(${Math.round(local * 100)}%)に中間点を追加`;
+  add.onclick = () => {
+    const idx = addMidpoint(layer, local);
+    if (idx < 0) { ctx.toast && ctx.toast("その位置には既に中間点があります"); return; }
+    // 行の増減を即反映するためパネルを作り直す
+    ctx.onRebuild ? ctx.onRebuild() : ctx.onChange();
+  };
+  parent.appendChild(add);
+}
+
+// ---- 常設ステータス1項目 ----
+// 中間点が1つ: 単一値の入力。
+// 中間点が複数: 各中間点ごとに [値 / その点までの補間] を縦に並べる(ステータス別補間=「い」)。
+function renderStatusRow(parent, layer, def, local, ctx) {
+  const st = layer.status[def.key];
+  const mp = layer.midpoints;
   const box = el("div", { class: "status-item" });
+
   const head = el("div", { class: "status-head" });
   const title = el("span", { class: "status-title" });
   title.textContent = def.label + (def.unit ? `（${def.unit}）` : "");
-  const cur = el("input", { type: "number", step: def.step, class: "status-cur" });
-  cur.value = round2(evalPoints(points, local));
-  // 現在値の編集 = 「現在のローカル位置に最も近い中間点」を書き換える(単一点ならその点)
-  cur.oninput = () => {
-    const v = parseFloat(cur.value);
-    if (isNaN(v)) return;
-    const idx = nearestPointIndex(points, local);
-    points[idx].v = clampDef(v, def);
-    ctx.onChange();
-  };
-  const addBtn = el("button", { class: "btn btn-xs", title: "現在位置に中間点を追加" });
-  addBtn.textContent = "◆+";
-  addBtn.onclick = () => {
-    const v = evalPoints(points, local);
-    points.push({ t: round3(local), v, interp: "linear" });
-    points.sort((a, b) => a.t - b.t);
-    ctx.onChange();
-  };
-  head.append(title, cur, addBtn);
-  box.appendChild(head);
+  head.appendChild(title);
 
-  // 中間点が2つ以上あるときだけ一覧を出す
-  if (points.length > 1) {
-    const list = el("div", { class: "point-list" });
-    points.forEach((pt, i) => {
-      const r = el("div", { class: "point-row" });
-      const tIn = el("input", { type: "number", step: 0.01, min: 0, max: 1, value: round3(pt.t), title: "位置(0〜1)" });
-      tIn.oninput = () => { pt.t = clamp01(parseFloat(tIn.value)); ctx.onChange(); };
-      const vIn = el("input", { type: "number", step: def.step, value: round2(pt.v), title: "値" });
-      vIn.oninput = () => { pt.v = clampDef(parseFloat(vIn.value), def); ctx.onChange(); };
-      // 補間方法(2点目以降=「この点に至る区間」の補間)
-      const sel = el("select", { title: "この点までの補間方法" });
+  if (mp.length === 1) {
+    // 単一値
+    const inp = el("input", { type: "number", step: def.step, class: "status-cur", value: round2(st.values[0]) });
+    inp.oninput = () => { const v = parseFloat(inp.value); if (!isNaN(v)) { st.values[0] = clampDef(v, def); ctx.onChange(); } };
+    head.appendChild(inp);
+    box.appendChild(head);
+  } else {
+    // 現在値(読み取り専用の目安)
+    const cur = el("span", { class: "status-readout" });
+    cur.textContent = round2(evalStatusValue(mp, st, local));
+    head.appendChild(cur);
+    box.appendChild(head);
+
+    const list = el("div", { class: "kv-list" });
+    mp.forEach((t, i) => {
+      const r = el("div", { class: "kv-row" });
+      const label = el("span", { class: "kv-t" }); label.textContent = `${Math.round(t * 100)}%`;
+      const vIn = el("input", { type: "number", step: def.step, value: round2(st.values[i]) });
+      vIn.oninput = () => { const v = parseFloat(vIn.value); if (!isNaN(v)) { st.values[i] = clampDef(v, def); ctx.onChange(); } };
+      r.append(label, vIn);
+      // 補間(i>=1: 点 i-1 → i の区間)
       if (i === 0) {
-        sel.disabled = true;
-        sel.appendChild(opt("start", "始点"));
+        const s = el("span", { class: "kv-start" }); s.textContent = "始点";
+        r.appendChild(s);
       } else {
+        const sel = el("select", { class: "kv-interp", title: "ひとつ前の点からの補間方法" });
         for (const k of INTERP_KEYS) {
           const o = opt(k, INTERPOLATIONS[k].label);
-          if ((pt.interp || "linear") === k) o.selected = true;
+          if ((st.interps[i] || "linear") === k) o.selected = true;
           sel.appendChild(o);
         }
-        sel.onchange = () => { pt.interp = sel.value; ctx.onChange(); };
+        sel.onchange = () => { st.interps[i] = sel.value; ctx.onChange(); };
+        r.appendChild(sel);
       }
-      const del = el("button", { class: "btn btn-xs btn-del", title: "削除" });
-      del.textContent = "×";
-      del.onclick = () => {
-        if (points.length <= 1) return;
-        points.splice(i, 1); ctx.onChange();
-      };
-      r.append(tIn, vIn, sel, del);
       list.appendChild(r);
     });
     box.appendChild(list);
   }
   parent.appendChild(box);
-}
-
-function nearestPointIndex(points, local) {
-  if (points.length === 1) return 0;
-  let best = 0, bd = Infinity;
-  points.forEach((p, i) => { const d = Math.abs(p.t - local); if (d < bd) { bd = d; best = i; } });
-  return best;
 }
 
 // ---- 素材固有パラメータ ----
@@ -168,6 +190,8 @@ function renderParam(parent, layer, p, ctx) {
   if (p.type === "textarea") rowTextarea(parent, p.label, target, p.prop, ctx);
   else if (p.type === "text") rowText(parent, p.label, target, p.prop, ctx);
   else if (p.type === "color") rowColor(parent, p.label, target, p.prop, ctx);
+  else if (p.type === "select") rowSelect(parent, p.label, target, p.prop, p.options, ctx);
+  else if (p.type === "checkbox") { const r = rowWrap(parent, ""); r.appendChild(checkbox(p.label, target, p.prop, ctx)); }
   else if (p.type === "number") rowNumber(parent, p.label, target, p.prop, { min: p.min, max: p.max, step: p.step || 1 }, ctx);
 }
 
@@ -204,11 +228,12 @@ function renderTrackEditor(parent, layer, prop, label, ctx) {
   row.appendChild(box);
 }
 
-// ---- 低レベルDOMヘルパ ----
+// ---- DOMヘルパ ----
 function el(tag, attrs) {
   const e = document.createElement(tag);
   if (attrs) for (const k in attrs) {
     if (k === "class") e.className = attrs[k];
+    else if (k === "value") continue;
     else e.setAttribute(k, attrs[k]);
   }
   if (attrs && "value" in attrs) e.value = attrs.value;
@@ -216,12 +241,11 @@ function el(tag, attrs) {
 }
 function opt(v, label) { const o = document.createElement("option"); o.value = v; o.textContent = label; return o; }
 function section(title) { const s = el("div", { class: "insp-section" }); const h = document.createElement("h4"); h.textContent = title; s.appendChild(h); return s; }
-function rowWrap(parent, label) { const r = el("div", { class: "insp-row" }); const l = document.createElement("label"); l.textContent = label; r.appendChild(l); parent.appendChild(r); return r; }
-
-function rowNumber(parent, label, obj, key, opt, ctx) {
+function rowWrap(parent, label) { const r = el("div", { class: "insp-row" }); if (label) { const l = document.createElement("label"); l.textContent = label; r.appendChild(l); } parent.appendChild(r); return r; }
+function rowNumber(parent, label, obj, key, o, ctx) {
   const r = rowWrap(parent, label);
-  const i = el("input", { type: "number", step: opt.step ?? 1, value: obj[key] });
-  if (opt.min != null) i.min = opt.min; if (opt.max != null) i.max = opt.max;
+  const i = el("input", { type: "number", step: o.step ?? 1, value: obj[key] });
+  if (o.min != null) i.min = o.min; if (o.max != null) i.max = o.max;
   i.oninput = () => { obj[key] = parseFloat(i.value); ctx.onChange(); };
   r.appendChild(i);
 }
@@ -246,7 +270,7 @@ function rowColor(parent, label, obj, key, ctx) {
 function rowSelect(parent, label, obj, key, options, ctx) {
   const r = rowWrap(parent, label);
   const s = el("select");
-  for (const [v, l] of options) { const o = opt(v, l); if ((obj[key] || options[0][0]) === v) o.selected = true; s.appendChild(o); }
+  for (const [v, l] of options) { const o = opt(v, l); if ((obj[key] ?? options[0][0]) === v) o.selected = true; s.appendChild(o); }
   s.onchange = () => { obj[key] = s.value; ctx.onChange(); };
   r.appendChild(s);
 }
@@ -257,15 +281,12 @@ function checkbox(label, obj, key, ctx) {
   const span = document.createElement("span"); span.textContent = label;
   w.append(i, span); return w;
 }
-
 function normColor(c) {
   if (!c || c[0] !== "#") return "#ffffff";
   if (c.length === 4) return "#" + c.slice(1).split("").map((x) => x + x).join("");
   return c.slice(0, 7);
 }
 const round2 = (v) => Math.round(v * 100) / 100;
-const round3 = (v) => Math.round(v * 1000) / 1000;
-const clamp01 = (v) => Math.min(1, Math.max(0, isNaN(v) ? 0 : v));
 function clampDef(v, def) {
   if (isNaN(v)) return 0;
   if (def.min != null) v = Math.max(def.min, v);

@@ -317,3 +317,28 @@ input[type="range"].scrubber::-moz-range-track { height: 6px; border-radius: 3px
 .ctx-title { padding: 5px 8px; color: var(--muted); font-size: 11px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
 .ctx-item { padding: 6px 8px; border-radius: 5px; cursor: pointer; color: var(--text); }
 .ctx-item:hover { background: var(--accent2); color: #fff; }
+
+/* ===== 中間点バー(インスペクタ) ===== */
+.mp-info { font-size: 11px; color: var(--muted); margin-bottom: 7px; line-height: 1.4; }
+.mp-bar { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+.mp-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  background: var(--panel3); border: 1px solid var(--border);
+  border-radius: 10px; padding: 2px 8px; font-size: 11px; color: var(--text);
+}
+.mp-chip.near { border-color: var(--accent); color: var(--accent); }
+.mp-chip-x { cursor: pointer; color: var(--danger); font-weight: 700; }
+.mp-chip-x:hover { color: #fff; }
+
+/* 現在値の読み取り表示 */
+.status-readout { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* 中間点ごとの値/補間リスト */
+.kv-list { margin-top: 7px; display: flex; flex-direction: column; gap: 4px; }
+.kv-row { display: flex; gap: 5px; align-items: center; }
+.kv-t { width: 38px; flex: 0 0 auto; font-size: 11px; color: var(--muted); text-align: right; }
+.kv-row input { width: 64px; }
+.kv-start { font-size: 11px; color: var(--muted); }
+.kv-interp { flex: 1; min-width: 0; font-size: 11px; }
+
+.ctx-hint { padding: 5px 8px; font-size: 10px; color: var(--muted); border-top: 1px solid var(--border); margin-top: 4px; }
