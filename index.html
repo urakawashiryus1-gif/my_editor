@@ -1,11 +1,332 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-  <!-- このファイルは build.mjs による自動生成(自己完結版)。編集は js/ とindex.dev.html で行い、node build.mjs で再生成する。 -->
+  <!-- このファイルは build.mjs による自動生成(自己完結版: CSS+JS内蔵)。編集は js/・css/・index.dev.html で行い、node build.mjs で再生成する。 -->
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Animator — アニメーション演出エディタ</title>
-  <link rel="stylesheet" href="css/style.css" />
+  <style>
+:root {
+  --bg: #0b0e14;
+  --panel: #141925;
+  --panel2: #1b2130;
+  --panel3: #232b3d;
+  --border: #2a3242;
+  --text: #e6e9ef;
+  --muted: #8b93a7;
+  --accent: #4fd1c5;
+  --accent2: #6b8afd;
+  --danger: #f87171;
+
+  /* 高さ配分(全画面でも1画面に収める) */
+  --topbar-h: 44px;
+  --transport-h: 40px;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", "Hiragino Kaku Gothic ProN", Meiryo, system-ui, sans-serif;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* ===== トップバー ===== */
+.topbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: var(--topbar-h);
+  padding: 0 14px;
+  background: linear-gradient(180deg, #171d2b, #121724);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+.brand { font-weight: 700; font-size: 14px; flex: 0 0 auto; }
+.top-controls { display: flex; gap: 10px; align-items: center; flex: 0 0 auto; }
+.top-controls label { color: var(--muted); display: flex; gap: 4px; align-items: center; font-size: 12px; }
+.top-controls input[type="number"] { width: 56px; }
+.top-actions { margin-left: auto; display: flex; gap: 8px; flex: 0 0 auto; }
+
+/* ===== 共通フォーム ===== */
+input, textarea, select {
+  background: var(--panel2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 13px;
+  outline: none;
+}
+input:focus, textarea:focus, select:focus { border-color: var(--accent2); }
+input[type="color"] { padding: 0; width: 30px; height: 26px; cursor: pointer; }
+select {
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+                    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 14px) center, calc(100% - 9px) center;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 22px;
+}
+
+.btn {
+  background: var(--panel3);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 12px;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1.2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.btn:hover { border-color: var(--accent); background: #2a3348; }
+.btn:active { transform: translateY(1px); }
+.btn-accent { background: var(--accent); color: #06221f; border-color: var(--accent); font-weight: 600; }
+.btn-accent:hover { filter: brightness(1.08); background: var(--accent); }
+.btn-ghost { background: transparent; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* アイコンだけの丸ボタン(再生/停止) */
+.icon-btn {
+  width: 34px; height: 34px; padding: 0;
+  border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--panel3); border: 1px solid var(--border);
+  color: var(--text); cursor: pointer;
+}
+.icon-btn:hover { border-color: var(--accent); background: #2a3348; }
+.icon-btn:active { transform: translateY(1px); }
+.icon-btn svg { width: 15px; height: 15px; fill: currentColor; }
+.icon-btn.primary { background: var(--accent); color: #06221f; border-color: var(--accent); }
+.icon-btn.primary:hover { filter: brightness(1.08); }
+
+/* ===== レイアウト(横3カラム固定) ===== */
+.layout {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 300px;
+  min-height: 0;
+  overflow: hidden;
+}
+.panel {
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.library { border-right: 1px solid var(--border); }
+.inspector { border-left: 1px solid var(--border); }
+.panel-head {
+  flex: 0 0 auto;
+  padding: 9px 12px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  background: #121724;
+}
+
+/* ===== 左: ライブラリ ===== */
+.lib-filter { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px; flex: 0 0 auto; }
+.lib-filter button {
+  font-size: 11px; padding: 3px 8px; border-radius: 12px;
+  background: var(--panel2); border: 1px solid var(--border);
+  color: var(--muted); cursor: pointer;
+}
+.lib-filter button.active { background: var(--accent2); color: #fff; border-color: var(--accent2); }
+.lib-list { flex: 1 1 auto; overflow-y: auto; padding: 0 10px 10px; min-height: 0; }
+.lib-card {
+  background: var(--panel2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 10px;
+  margin-bottom: 8px;
+  cursor: pointer;
+  transition: border-color .12s, transform .12s;
+}
+.lib-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+.lib-card .name { font-weight: 600; margin-bottom: 4px; }
+.lib-card .cat {
+  display: inline-block; font-size: 10px; padding: 1px 6px;
+  border-radius: 8px; background: #26304a; color: #9fb3ff; margin-bottom: 6px;
+}
+.lib-card .desc { color: var(--muted); font-size: 11px; line-height: 1.4; }
+
+.lib-gen { flex: 0 0 auto; border-top: 1px solid var(--border); padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+.gen-title { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.gen-note { font-size: 10px; color: var(--muted); margin: 2px 0 0; }
+
+/* ===== 中央 ===== */
+.center { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.preview-wrap {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(circle at 50% 30%, #0c1017, #06080d 70%);
+  min-height: 0;
+  padding: 12px;
+  overflow: hidden;
+}
+.stage-scroll { max-width: 100%; max-height: 100%; overflow: auto; display: flex; }
+#stage {
+  background: #000;
+  box-shadow: 0 0 0 1px var(--border), 0 10px 50px rgba(0,0,0,.65);
+  display: block;
+  margin: auto;
+}
+
+/* トランスポート(再生バー) */
+.transport {
+  flex: 0 0 auto;
+  display: flex; align-items: center; gap: 12px;
+  height: var(--transport-h);
+  padding: 0 14px;
+  background: #121724; border-top: 1px solid var(--border);
+}
+.time-label { color: var(--text); font-variant-numeric: tabular-nums; min-width: 92px; font-size: 12px; }
+.time-label .sep { color: var(--muted); margin: 0 3px; }
+
+/* YMM4風スライダー(スクラバー) */
+.scrubber-wrap { flex: 1 1 auto; display: flex; align-items: center; }
+input[type="range"].scrubber {
+  -webkit-appearance: none; appearance: none;
+  width: 100%; height: 6px; border-radius: 3px; padding: 0;
+  background: linear-gradient(90deg, var(--accent2) 0%, var(--accent2) var(--fill,0%), #2a3242 var(--fill,0%), #2a3242 100%);
+  border: none; cursor: pointer;
+}
+input[type="range"].scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 14px; height: 14px; border-radius: 50%;
+  background: #fff; border: 2px solid var(--accent2); cursor: grab;
+  box-shadow: 0 1px 4px rgba(0,0,0,.5);
+}
+input[type="range"].scrubber::-moz-range-thumb {
+  width: 14px; height: 14px; border-radius: 50%;
+  background: #fff; border: 2px solid var(--accent2); cursor: grab;
+}
+input[type="range"].scrubber::-moz-range-track { height: 6px; border-radius: 3px; background: #2a3242; }
+
+/* ===== タイムライン(可変高) ===== */
+.timeline {
+  flex: 0 0 auto;
+  height: clamp(120px, 26vh, 240px);
+  background: var(--panel); border-top: 1px solid var(--border);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.timeline-head {
+  flex: 0 0 auto;
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 6px 12px;
+  font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--border);
+  background: #121724;
+}
+.tl-hint { font-size: 10px; }
+.tl-body { flex: 1 1 auto; overflow-y: auto; padding: 8px 12px; position: relative; min-height: 0; }
+.tl-row { display: flex; align-items: center; gap: 8px; height: 30px; margin-bottom: 6px; }
+.tl-label {
+  width: 120px; flex-shrink: 0; font-size: 12px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+  display: flex; align-items: center; gap: 6px;
+}
+.tl-label .eye { cursor: pointer; opacity: .7; }
+.tl-track { position: relative; flex: 1; height: 22px; background: var(--panel2); border-radius: 4px; border: 1px solid #202838; }
+.tl-bar {
+  position: absolute; top: 0; height: 100%; border-radius: 4px;
+  background: linear-gradient(180deg, #7d93ff, #5570e8);
+  cursor: grab; display: flex; align-items: center; justify-content: center;
+  font-size: 10px; color: #fff; overflow: hidden; border: 1px solid transparent;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.2);
+}
+.tl-bar.selected { border-color: #fff; box-shadow: 0 0 0 1px #fff, inset 0 1px 0 rgba(255,255,255,.2); }
+.tl-handle { position: absolute; top: 0; width: 7px; height: 100%; cursor: ew-resize; }
+.tl-handle.left { left: 0; } .tl-handle.right { right: 0; }
+.tl-playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--danger); pointer-events: none; z-index: 5; }
+
+/* ===== 右: インスペクタ ===== */
+.inspector-body { flex: 1 1 auto; overflow-y: auto; padding: 12px; min-height: 0; }
+.placeholder { color: var(--muted); font-size: 12px; }
+.insp-section { margin-bottom: 16px; }
+.insp-section h4 { margin: 0 0 8px; font-size: 12px; color: var(--accent); }
+.insp-row { display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px; }
+.insp-row label { font-size: 11px; color: var(--muted); }
+.insp-row input, .insp-row textarea, .insp-row select { width: 100%; }
+.insp-row textarea { min-height: 60px; resize: vertical; }
+.insp-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.track-editor { background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; padding: 8px; }
+.track-key { display: flex; gap: 4px; align-items: center; margin-bottom: 5px; }
+.track-key input { width: 60px; }
+.track-key select { flex: 1; }
+.btn-xs { font-size: 11px; padding: 2px 6px; }
+.btn-del { color: var(--danger); border-color: var(--danger); }
+
+/* ===== トースト ===== */
+.toast {
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+  background: #111826; border: 1px solid var(--border); color: var(--text);
+  padding: 10px 18px; border-radius: 8px; opacity: 0; pointer-events: none;
+  transition: opacity .25s; z-index: 100; max-width: 80vw;
+}
+.toast.show { opacity: 1; }
+
+/* 細いスクロールバー(ダーク) */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #2c3650; border-radius: 5px; border: 2px solid var(--panel); }
+::-webkit-scrollbar-thumb:hover { background: #3a4765; }
+
+/* ===== 常設ステータス(インスペクタ) ===== */
+.status-item {
+  background: var(--panel2); border: 1px solid var(--border);
+  border-radius: 6px; padding: 7px 8px; margin-bottom: 8px;
+}
+.status-head { display: flex; align-items: center; gap: 6px; }
+.status-title { flex: 1; font-size: 12px; color: var(--text); }
+.status-cur { width: 72px; }
+.point-list { margin-top: 7px; display: flex; flex-direction: column; gap: 4px; }
+.point-row { display: flex; gap: 4px; align-items: center; }
+.point-row input { width: 56px; }
+.point-row select { flex: 1; min-width: 0; font-size: 11px; }
+
+/* チェックボックス群 */
+.insp-row .chk { flex-direction: row; display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; font-size: 12px; color: var(--text); }
+.insp-row .chk input { width: auto; }
+
+/* ===== タイムライン: 層ドット / 中間点マーカー ===== */
+.row-dot { width: 9px; height: 9px; border-radius: 2px; flex: 0 0 auto; }
+.tl-label .eye { font-size: 12px; }
+.pt-marker {
+  position: absolute; top: 50%; width: 7px; height: 7px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: #fff; border: 1px solid #1a2030; pointer-events: none; z-index: 3;
+}
+
+/* ===== 右クリック中間点メニュー ===== */
+.ctx-menu {
+  position: fixed; z-index: 200; min-width: 180px;
+  background: #171d2b; border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.5); padding: 5px; font-size: 12px;
+}
+.ctx-title { padding: 5px 8px; color: var(--muted); font-size: 11px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+.ctx-item { padding: 6px 8px; border-radius: 5px; cursor: pointer; color: var(--text); }
+.ctx-item:hover { background: var(--accent2); color: #fff; }
+
+</style>
 </head>
 <body>
   <!-- トップバー -->
@@ -48,10 +369,16 @@
         </div>
       </div>
       <div class="transport">
-        <button id="btnPlay" class="btn">▶ 再生</button>
-        <button id="btnStop" class="btn">■ 停止</button>
-        <input type="range" id="scrubber" min="0" max="1000" value="0" />
-        <span id="timeLabel" class="time-label">0.00s</span>
+        <button id="btnPlay" class="icon-btn primary" title="再生" aria-label="再生">
+          <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        </button>
+        <button id="btnStop" class="icon-btn" title="停止" aria-label="停止">
+          <svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>
+        </button>
+        <div class="scrubber-wrap">
+          <input type="range" id="scrubber" class="scrubber" min="0" max="1000" value="0" />
+        </div>
+        <span id="timeLabel" class="time-label">0.00<span class="sep">/</span>4.00s</span>
       </div>
       <div class="timeline" id="timeline">
         <div class="timeline-head">
@@ -123,6 +450,143 @@ function applyEasing(name, t) {
 function lerp(a, b, p) {
   return a + (b - a) * p;
 }
+
+
+/* ---- js/status.js ---- */
+// status.js — YMM4風の常設ステータスと中間点システム。
+//
+// データモデル(新):
+//   layer = {
+//     id, name, kind,            // kind: "shape"|"image"|"text"|"preset" 等(中身の種別)
+//     type,                      // 旧: drawer の種類(rect/text/image/metalPlate/...)
+//     start(sec), end(sec),      // タイムライン上の配置と尺
+//     row,                       // レイヤー(何層目か) = 重なり順。小さいほど奥。
+//     color,                     // タイムラインのバー色(スクリーン上の色ではない)
+//     note,                      // 備考
+//     locked, hidden,            // ロック / 非表示
+//     status: {                  // 常設ステータス。各値は "中間点列"。
+//       x:    [{t, v, interp}], // t は 0..1(レイヤー内ローカル時間), v は値, interp は補間方法
+//       y:    [...], z: [...],
+//       opacity: [...],          // 0..100 (%)
+//       scale:   [...],          // 拡大率 % (100=等倍)
+//       aspect:  [...],          // 縦横比補正 % (100=無補正。>100 で横伸び)
+//       angle:   [...],          // 回転角(度)
+//     },
+//     fadeIn, fadeOut,           // 秒数(中間点なし)
+//     flipH,                     // 左右反転
+//     props: { ... },            // 素材固有プロパティ(焦げ/光沢等)
+//     tracks: [ ... ],           // 素材固有プロパティのキーフレーム(従来方式)
+//     effects: [ ... ],          // 映像エフェクト(第2弾)。今は空配列。
+//   }
+//
+// 補間方法(interp)。区間[a,b]の進捗p(0..1)を整形して返す。
+//   線形/加速/減速/加減速/瞬間/バウンド/弾性
+const INTERPOLATIONS = {
+  linear:   { label: "直線移動",   fn: (p) => p },
+  accel:    { label: "加速移動",   fn: (p) => p * p },
+  decel:    { label: "減速移動",   fn: (p) => p * (2 - p) },
+  accelDecel:{label: "加減速移動", fn: (p) => (p < 0.5 ? 2 * p * p : -1 + (4 - 2 * p) * p) },
+  instant:  { label: "瞬間移動",   fn: (p) => (p >= 1 ? 1 : 0) },
+  bounce:   { label: "バウンド",   fn: (p) => bounceOut(p) },
+  elastic:  { label: "弾性",       fn: (p) => elasticOut(p) },
+};
+const INTERP_KEYS = Object.keys(INTERPOLATIONS);
+
+function bounceOut(t) {
+  const n1 = 7.5625, d1 = 2.75;
+  if (t < 1 / d1) return n1 * t * t;
+  if (t < 2 / d1) return n1 * (t -= 1.5 / d1) * t + 0.75;
+  if (t < 2.5 / d1) return n1 * (t -= 2.25 / d1) * t + 0.9375;
+  return n1 * (t -= 2.625 / d1) * t + 0.984375;
+}
+function elasticOut(t) {
+  const c4 = (2 * Math.PI) / 3;
+  if (t === 0) return 0;
+  if (t === 1) return 1;
+  return Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * c4) + 1;
+}
+
+// 常設ステータスの初期値(中間点1つ=一定値)
+function defaultStatus(x, y) {
+  const one = (v) => [{ t: 0, v, interp: "linear" }];
+  return {
+    x: one(x), y: one(y), z: one(0),
+    opacity: one(100), scale: one(100), aspect: one(100), angle: one(0),
+  };
+}
+
+// 中間点列 points を、レイヤーローカル進捗 local(0..1) で評価
+function evalPoints(points, local) {
+  if (!points || points.length === 0) return 0;
+  if (points.length === 1) return points[0].v;
+  const pts = points; // t昇順である前提(編集時にソート)
+  if (local <= pts[0].t) return pts[0].v;
+  if (local >= pts[pts.length - 1].t) return pts[pts.length - 1].v;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    if (local >= a.t && local <= b.t) {
+      const span = Math.max(1e-6, b.t - a.t);
+      const raw = (local - a.t) / span;
+      const fn = (INTERPOLATIONS[b.interp] || INTERPOLATIONS.linear).fn;
+      return a.v + (b.v - a.v) * fn(raw);
+    }
+  }
+  return pts[pts.length - 1].v;
+}
+
+// レイヤーのローカル進捗(0..1)
+function localProgress(layer, time) {
+  const dur = Math.max(1e-6, layer.end - layer.start);
+  return Math.min(1, Math.max(0, (time - layer.start) / dur));
+}
+
+// 常設ステータスを time(グローバル秒)で評価してまとめて返す
+function evalStatus(layer, time) {
+  const s = layer.status || defaultStatus(0, 0);
+  const local = localProgress(layer, time);
+  const get = (name, def) => (s[name] ? evalPoints(s[name], local) : def);
+
+  // フェードによる不透明度の追加減衰(秒数指定)
+  let fade = 1;
+  const inSec = layer.fadeIn || 0;
+  const outSec = layer.fadeOut || 0;
+  const t = time - layer.start;
+  const dur = layer.end - layer.start;
+  if (inSec > 0 && t < inSec) fade *= Math.max(0, t / inSec);
+  if (outSec > 0 && t > dur - outSec) fade *= Math.max(0, (dur - t) / outSec);
+
+  return {
+    x: get("x", 0),
+    y: get("y", 0),
+    z: get("z", 0),
+    opacity: (get("opacity", 100) / 100) * fade,
+    scale: get("scale", 100) / 100,
+    aspect: get("aspect", 100) / 100,
+    angle: (get("angle", 0) * Math.PI) / 180,
+    flipH: !!layer.flipH,
+  };
+}
+
+// 中間点を追加(local 時刻に、その時点の補間値を初期値として挿入)
+function addPoint(points, local, interp = "linear") {
+  const v = evalPoints(points, local);
+  points.push({ t: Math.min(1, Math.max(0, local)), v, interp });
+  points.sort((a, b) => a.t - b.t);
+  return points;
+}
+
+
+/* ---- js/status-menu.js ---- */
+// status-menu.js — 右クリックで中間点を打てる常設ステータスの一覧(キー, 表示名)。
+const STATUS_MENU = [
+  ["x", "X座標に中間点"],
+  ["y", "Y座標に中間点"],
+  ["z", "Z座標に中間点"],
+  ["opacity", "不透明度に中間点"],
+  ["scale", "拡大率に中間点"],
+  ["aspect", "縦横比に中間点"],
+  ["angle", "回転角に中間点"],
+];
 
 
 /* ---- js/gif-encoder.js ---- */
@@ -652,33 +1116,32 @@ class ZipBuilder {
 
 
 /* ---- js/renderer.js ---- */
-// renderer.js — レイヤー描画エンジン。
-// データモデル:
-//   project = { width, height, fps, duration(sec), bg, layers: [layer...] }
-//   layer = {
-//     id, name, type, start(sec), end(sec),
-//     props: { ...静的プロパティ },
-//     tracks: [ { prop, keys:[{t(0..1 ローカル), v, ease}] } ],  // ローカル=レイヤー内の相対時間
-//   }
-// 各レイヤー type に対応する描画関数を drawers に定義する。
+// renderer.js — レイヤー描画エンジン(YMM4風 常設ステータス対応版)。
+//
+// 役割分担:
+//   - 常設ステータス(X/Y/Z/不透明度/拡大率/縦横比/角度/左右反転)は renderFrame が
+//     各ドロワーの"外側"で一律に適用する(translate/rotate/scale/globalAlpha)。
+//   - 各ドロワーは「原点中心のローカル座標」に中身だけを描く。
+//     → 素材固有の演出(焦げ/光沢/振り子 等)は props と tracks(従来方式)で保持。
+//
+// 旧データとの互換: props.x/y/opacity/rotation があっても、常設ステータス status が
+// あればそちらを優先する。status が無い場合は defaultStatus を使う。
 
-// レイヤーの指定プロパティの、グローバル秒 time における値を求める
+
+// 素材固有プロパティ(tracks=従来キーフレーム)の評価。常設ステータスとは別系統。
 function evalProp(layer, prop, time) {
-  const base = layer.props[prop];
+  const base = layer.props ? layer.props[prop] : undefined;
   const track = (layer.tracks || []).find((t) => t.prop === prop);
   if (!track || track.keys.length === 0) return base;
-
-  const dur = Math.max(0.0001, layer.end - layer.start);
-  const local = (time - layer.start) / dur; // 0..1
+  const dur = Math.max(1e-6, layer.end - layer.start);
+  const local = (time - layer.start) / dur;
   const keys = track.keys;
-
   if (local <= keys[0].t) return keys[0].v;
   if (local >= keys[keys.length - 1].t) return keys[keys.length - 1].v;
-
   for (let i = 0; i < keys.length - 1; i++) {
     const a = keys[i], b = keys[i + 1];
     if (local >= a.t && local <= b.t) {
-      const span = Math.max(0.0001, b.t - a.t);
+      const span = Math.max(1e-6, b.t - a.t);
       const p = applyEasing(b.ease || "linear", (local - a.t) / span);
       if (typeof a.v === "number") return lerp(a.v, b.v, p);
       return p < 1 ? a.v : b.v;
@@ -686,11 +1149,8 @@ function evalProp(layer, prop, time) {
   }
   return base;
 }
-
-// レイヤーのローカル進捗(0..1)。範囲外は clamp。
 function layerProgress(layer, time) {
-  const dur = Math.max(0.0001, layer.end - layer.start);
-  return Math.min(1, Math.max(0, (time - layer.start) / dur));
+  return localProgress(layer, time);
 }
 
 // 角丸矩形パス
@@ -705,7 +1165,6 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-// 擬似乱数(シード固定) — 焦げ/炎のランダム性を再現可能にする
 function mulberry32(seed) {
   let a = seed >>> 0;
   return function () {
@@ -717,19 +1176,13 @@ function mulberry32(seed) {
 }
 
 // ---- 各レイヤータイプの描画関数 ----
+// 前提: ctx は既に常設ステータスで translate/rotate/scale/globalAlpha 済み。
+//       各ドロワーは原点中心にローカル描画する(x/y/opacity/angle を自分で読まない)。
 const drawers = {
-  // 角丸矩形(枠/板)
   rect(ctx, layer, time, g) {
     const p = (k) => evalProp(layer, k, time);
     const w = p("w"), h = p("h");
-    const cx = p("x"), cy = p("y");
-    const rot = (p("rotation") || 0) * Math.PI / 180;
-    const alpha = p("opacity");
     const radius = p("radius") || 0;
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.translate(cx, cy);
-    ctx.rotate(rot);
     roundRectPath(ctx, -w / 2, -h / 2, w, h, radius);
     if (p("fill")) { ctx.fillStyle = layer.props.color || "#4fd1c5"; ctx.fill(); }
     if (p("strokeWidth") > 0) {
@@ -737,56 +1190,44 @@ const drawers = {
       ctx.strokeStyle = layer.props.strokeColor || "#ffffff";
       ctx.stroke();
     }
-    ctx.restore();
   },
 
-  // テキスト(行ごと/文字ごと出現に対応)
   text(ctx, layer, time, g) {
     const p = (k) => evalProp(layer, k, time);
-    const cx = p("x"), cy = p("y");
-    const alpha = p("opacity");
     const size = p("fontSize");
-    const reveal = p("reveal"); // 0..1 表示割合
+    const reveal = p("reveal");
     const text = layer.props.text || "";
     const lines = text.split("\n");
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.translate(cx, cy);
     ctx.font = `${layer.props.bold ? "bold " : ""}${size}px ${layer.props.font || "sans-serif"}`;
     ctx.fillStyle = layer.props.color || "#ffffff";
     ctx.textAlign = layer.props.align || "center";
     ctx.textBaseline = "middle";
-    const lineH = size * 1.4;
+    const lineH = size * (layer.props.lineHeight || 1.4);
     const totalChars = text.replace(/\n/g, "").length || 1;
     let shown = Math.round(totalChars * (reveal == null ? 1 : reveal));
     let count = 0;
     const startY = -((lines.length - 1) * lineH) / 2;
     for (let i = 0; i < lines.length; i++) {
-      let line = lines[i];
       let out = "";
-      for (const ch of line) {
-        if (count < shown) { out += ch; count++; }
+      for (const ch of lines[i]) if (count < shown) { out += ch; count++; }
+      if (out) {
+        if (layer.props.strokeColor && (layer.props.strokeWidth || 0) > 0) {
+          ctx.lineWidth = layer.props.strokeWidth;
+          ctx.strokeStyle = layer.props.strokeColor;
+          ctx.strokeText(out, 0, startY + i * lineH);
+        }
+        ctx.fillText(out, 0, startY + i * lineH);
       }
-      if (out) ctx.fillText(out, 0, startY + i * lineH);
     }
-    ctx.restore();
   },
 
-  // 画像(ユーザー読み込み/生成素材のプレースホルダ)
   image(ctx, layer, time, g) {
     const p = (k) => evalProp(layer, k, time);
     const img = g.images[layer.props.src];
     const w = p("w"), h = p("h");
-    const cx = p("x"), cy = p("y");
-    const rot = (p("rotation") || 0) * Math.PI / 180;
-    ctx.save();
-    ctx.globalAlpha = p("opacity");
-    ctx.translate(cx, cy);
-    ctx.rotate(rot);
-    if (img && img.complete) {
+    if (img && img.complete && img.naturalWidth) {
       ctx.drawImage(img, -w / 2, -h / 2, w, h);
     } else {
-      // プレースホルダ
       roundRectPath(ctx, -w / 2, -h / 2, w, h, 6);
       ctx.fillStyle = "#2b3245"; ctx.fill();
       ctx.strokeStyle = "#4a5578"; ctx.lineWidth = 2; ctx.stroke();
@@ -794,21 +1235,14 @@ const drawers = {
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillText(layer.props.label || "画像", 0, 0);
     }
-    ctx.restore();
   },
 
-  // 金属板の斜め光沢スイープ
   metalPlate(ctx, layer, time, g) {
     const p = (k) => evalProp(layer, k, time);
     const w = p("w"), h = p("h");
-    const cx = p("x"), cy = p("y");
     const radius = p("radius");
-    const sweep = p("sweep"); // -0.3..1.3 で左から右へ
-    ctx.save();
-    ctx.globalAlpha = p("opacity");
-    ctx.translate(cx, cy);
+    const sweep = p("sweep");
     roundRectPath(ctx, -w / 2, -h / 2, w, h, radius);
-    // ベースの金属グラデーション
     const base = ctx.createLinearGradient(0, -h / 2, 0, h / 2);
     base.addColorStop(0, "#9aa3b2");
     base.addColorStop(0.5, "#6b7280");
@@ -818,7 +1252,6 @@ const drawers = {
     ctx.save();
     roundRectPath(ctx, -w / 2, -h / 2, w, h, radius);
     ctx.clip();
-    // 斜めの光沢ハイライト
     const sx = -w * 0.8 + sweep * w * 1.6;
     const grad = ctx.createLinearGradient(sx - w * 0.2, -h, sx + w * 0.2, h);
     grad.addColorStop(0, "rgba(255,255,255,0)");
@@ -827,46 +1260,33 @@ const drawers = {
     ctx.fillStyle = grad;
     ctx.fillRect(-w, -h, 2 * w, 2 * h);
     ctx.restore();
-    // 縁のハイライト
     roundRectPath(ctx, -w / 2, -h / 2, w, h, radius);
     ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,0.4)"; ctx.stroke();
-    ctx.restore();
   },
 
-  // 燃える紙(焦げ + 炎)。burn(0..1) で進行。
   burningPaper(ctx, layer, time, g) {
     const p = (k) => evalProp(layer, k, time);
     const w = p("w"), h = p("h");
-    const cx = p("x"), cy = p("y");
-    const burn = p("burn");          // 焦げ進行 0..1
-    const fire = p("fire");          // 炎の強さ 0..1
+    const burn = p("burn");
+    const fire = p("fire");
     const seed = layer.props.seed || 7;
     const rnd = mulberry32(seed);
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.globalAlpha = p("opacity");
-    // 紙
     roundRectPath(ctx, -w / 2, -h / 2, w, h, 4);
     ctx.fillStyle = layer.props.color || "#f5f0e1"; ctx.fill();
-    // テキスト(任意)
     if (layer.props.text) {
       ctx.fillStyle = "#333"; ctx.font = "18px serif";
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillText(layer.props.text, 0, 0);
     }
-    // 上部からの焦げ(ノイズ状のエッジ)
     ctx.save();
     roundRectPath(ctx, -w / 2, -h / 2, w, h, 4); ctx.clip();
     const burnH = h * burn;
-    const cols = 40;
-    const colW = w / cols;
+    const cols = 40, colW = w / cols;
     ctx.fillStyle = "#1a1410";
     for (let i = 0; i < cols; i++) {
       const jitter = (rnd() - 0.5) * 24 + Math.sin(i * 0.9 + seed) * 8;
-      const colBurn = Math.max(0, burnH + jitter);
-      ctx.fillRect(-w / 2 + i * colW, -h / 2, colW + 1, colBurn);
+      ctx.fillRect(-w / 2 + i * colW, -h / 2, colW + 1, Math.max(0, burnH + jitter));
     }
-    // 焦げの縁(オレンジの燃焼ライン)
     if (burn > 0.02 && burn < 0.99) {
       ctx.fillStyle = "rgba(255,120,20,0.8)";
       for (let i = 0; i < cols; i++) {
@@ -876,14 +1296,13 @@ const drawers = {
       }
     }
     ctx.restore();
-    // 炎(紙の周囲)
     if (fire > 0.01) {
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
       const flames = 60;
       for (let i = 0; i < flames; i++) {
-        const t = i / flames;
-        const edge = -w / 2 + t * w;
+        const tt = i / flames;
+        const edge = -w / 2 + tt * w;
         const flicker = rnd();
         const fh = (20 + flicker * 40) * fire;
         const baseY = -h / 2 + h * burn;
@@ -901,39 +1320,29 @@ const drawers = {
       }
       ctx.restore();
     }
-    ctx.restore();
   },
 
-  // 回転する十字の半直線ワイプ。cross が回転し、通過領域に revealLayer を出す。
+  // 回転する十字の半直線ワイプ(ローカル中心)。角度は素材固有の spin で持つ。
   crossWipe(ctx, layer, time, g) {
     const p = (k) => evalProp(layer, k, time);
-    const cx = p("x"), cy = p("y");
-    const rot = (p("rotation") || 0) * Math.PI / 180;
-    const extend = p("extend"); // 線の伸び 0..1
-    const W = g.width, H = g.height;
-    const maxLen = Math.hypot(W, H);
-    ctx.save();
-    // 下地の被リビール素材(あれば)をワイプで出す
+    const spin = (p("spin") || 0) * Math.PI / 180; // 素材固有の回転
+    const extend = p("extend");
+    const maxLen = Math.hypot(g.width, g.height);
     const target = g.images[layer.props.revealSrc];
-    if (target && target.complete) {
+    if (target && target.complete && target.naturalWidth) {
       ctx.save();
-      // 回転角に沿った扇状のクリップで徐々に出現
       const reveal = Math.min(1, extend);
-      ctx.translate(cx, cy);
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      const start = rot - Math.PI;
+      const start = spin - Math.PI;
       ctx.arc(0, 0, maxLen, start, start + Math.PI * 2 * reveal);
       ctx.closePath();
       ctx.clip();
-      ctx.rotate(0);
-      ctx.drawImage(target, -W / 2, -H / 2, W, H);
+      ctx.drawImage(target, -g.width / 2, -g.height / 2, g.width, g.height);
       ctx.restore();
     }
-    // 十字の線
-    ctx.translate(cx, cy);
-    ctx.rotate(rot);
-    ctx.globalAlpha = p("opacity");
+    ctx.save();
+    ctx.rotate(spin);
     ctx.strokeStyle = layer.props.color || "#ffffff";
     ctx.lineWidth = p("lineWidth") || 3;
     ctx.shadowColor = layer.props.color || "#ffffff";
@@ -942,45 +1351,61 @@ const drawers = {
     for (let a = 0; a < 4; a++) {
       ctx.save();
       ctx.rotate((a * Math.PI) / 2);
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(len, 0);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(len, 0); ctx.stroke();
       ctx.restore();
     }
     ctx.restore();
   },
 
-  // ブランコ(振り子運動する吊り素材)
+  // ブランコ: ピボットは原点。振り子の揺れは素材固有。
   swing(ctx, layer, time, g) {
     const p = (k) => evalProp(layer, k, time);
-    const pivotX = p("x"), pivotY = p("y");
     const len = p("length");
-    const amp = p("amplitude"); // 度
-    const prog = layerProgress(layer, time);
+    const amp = p("amplitude");
+    const prog = localProgress(layer, time);
     const decay = Math.exp(-prog * (layer.props.damping || 1.5));
     const angle = (amp * decay * Math.sin(prog * Math.PI * 2 * (layer.props.cycles || 3))) * Math.PI / 180;
     const w = p("w"), h = p("h");
     ctx.save();
-    ctx.globalAlpha = p("opacity");
-    ctx.translate(pivotX, pivotY);
     ctx.rotate(angle);
-    // 吊りロープ
     ctx.strokeStyle = layer.props.ropeColor || "#8a7a5c";
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(-w / 2 + 6, 0); ctx.lineTo(-w / 2 + 6, len);
     ctx.moveTo(w / 2 - 6, 0); ctx.lineTo(w / 2 - 6, len);
     ctx.stroke();
-    // 座面/板
     roundRectPath(ctx, -w / 2, len, w, h, 6);
     ctx.fillStyle = layer.props.color || "#b5651d"; ctx.fill();
-    // ピボット点
     ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI * 2);
     ctx.fillStyle = "#555"; ctx.fill();
     ctx.restore();
   },
 };
+
+// 合成モード名 → canvas globalCompositeOperation
+const BLEND_MAP = {
+  normal: "source-over", add: "lighter", screen: "screen",
+  multiply: "multiply", overlay: "overlay", lighten: "lighten", darken: "darken",
+};
+
+// レイヤー1枚を常設ステータスを適用して描画
+function drawLayer(ctx, layer, time, g) {
+  const fn = drawers[layer.type];
+  if (!fn) return;
+  const st = evalStatus(layer, time);
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, Math.max(0, st.opacity));
+  ctx.globalCompositeOperation = BLEND_MAP[layer.blend] || "source-over";
+  // 画面中心を原点に + ステータスの X/Y で移動
+  ctx.translate(g.width / 2 + st.x, g.height / 2 + st.y);
+  ctx.rotate(st.angle);
+  // 拡大率 + 縦横比 + 左右反転
+  const sx = st.scale * st.aspect * (st.flipH ? -1 : 1);
+  const sy = st.scale;
+  ctx.scale(sx, sy);
+  fn(ctx, layer, time, g);
+  ctx.restore();
+}
 
 // プロジェクト全体を time(秒)でキャンバスに描画
 function renderFrame(ctx, project, time, resources) {
@@ -989,256 +1414,277 @@ function renderFrame(ctx, project, time, resources) {
     height: project.height,
     images: (resources && resources.images) || {},
   };
-  // 背景
   ctx.clearRect(0, 0, project.width, project.height);
   ctx.fillStyle = project.bg || "#0d1117";
   ctx.fillRect(0, 0, project.width, project.height);
 
-  for (const layer of project.layers) {
-    if (layer.hidden) continue;
-    if (time < layer.start || time > layer.end) continue;
-    const fn = drawers[layer.type];
-    if (fn) fn(ctx, layer, time, g);
-  }
+  // row(レイヤー層) 昇順 → z(ステータス) で安定ソート。小さいほど奥。
+  const visible = project.layers
+    .filter((l) => !l.hidden && time >= l.start && time <= l.end)
+    .map((l, i) => ({ l, i, z: evalStatus(l, time).z, row: l.row || 0 }))
+    .sort((a, b) => (a.row - b.row) || (a.z - b.z) || (a.i - b.i));
+
+  for (const { l } of visible) drawLayer(ctx, l, time, g);
 }
 
 
 /* ---- js/presets.js ---- */
-// presets.js — プリセット素材ライブラリ。
-// 各プリセットは「複数レイヤー + キーフレーム + 編集可能パラメータ」の組。
-// category でライブラリ内を分類する。
-//   build(cx, cy) -> { layers:[...], params:[...] }
-//   params は右パネルに出す調整可能値の定義。
+// presets.js — プリセット素材ライブラリ(常設ステータス対応版)。
 //
-// 分類(category)の違いを確認できるよう、異なる系統を複数収録:
-//   - composed(合成/分離可能): 複数レイヤーに時間差アニメ(枠→テキスト など)
-//   - effect(エフェクト系): 燃える紙など、単体素材に複合エフェクト
-//   - transition(トランジション): 十字ワイプ
-//   - motion(モーション): ブランコ/回転移動
-//   - style(質感/スタイル): 金属板の光沢
+// 各プリセットは「中身(type) + 常設ステータス(status) + 素材固有props/tracks」の組。
+// 常設ステータス X/Y は「画面中心からのオフセット」で表す(0,0 = 中央)。
+//
+// 分類(category): composed / effect / transition / motion / style
 
 let uid = 0;
 const nid = () => `L${++uid}_${Math.random().toString(36).slice(2, 6)}`;
 
-function layer(type, name, start, end, props, tracks = []) {
-  return { id: nid(), type, name, start, end, props, tracks, hidden: false };
+// 中間点ユーティリティ: 値一定 / 2点アニメ
+const hold = (v) => [{ t: 0, v, interp: "linear" }];
+const anim = (v0, v1, interp = "linear", t0 = 0, t1 = 1) => [
+  { t: t0, v: v0, interp: "linear" },
+  { t: t1, v: v1, interp },
+];
+
+function layer(opts) {
+  return {
+    id: nid(),
+    name: opts.name,
+    type: opts.type,
+    start: opts.start ?? 0,
+    end: opts.end ?? 3,
+    row: opts.row ?? 0,
+    color: opts.color || "#5570e8",
+    note: "",
+    locked: false,
+    hidden: false,
+    blend: "normal",
+    flipH: false,
+    fadeIn: opts.fadeIn ?? 0,
+    fadeOut: opts.fadeOut ?? 0,
+    status: Object.assign(defaultStatus(0, 0), opts.status || {}),
+    props: opts.props || {},
+    tracks: opts.tracks || [],
+    effects: [],
+  };
 }
 const PRESETS = [
-  // 1) 合成/分離可能: 枠が回転しながら出現 → その後テキスト出現
+  // 1) 合成: 枠が回転しながら出現 → その後テキスト出現
   {
     id: "rotate-frame-text",
     name: "回転枠＋テキスト出現",
     category: "composed",
-    desc: "枠が時計回りに回転しながら現れ、その後に文字が出現。枠とテキストは分離編集可能。",
-    build(cx, cy) {
-      const frame = layer("rect", "枠", 0, 3, {
-        x: cx, y: cy, w: 420, h: 220, radius: 16,
-        fill: false, strokeWidth: 4, strokeColor: "#4fd1c5",
-        rotation: 0, opacity: 0,
-      }, [
-        { prop: "rotation", keys: [
-          { t: 0, v: -90, ease: "linear" },
-          { t: 0.4, v: 0, ease: "easeOutCubic" },
-        ]},
-        { prop: "opacity", keys: [
-          { t: 0, v: 0, ease: "linear" },
-          { t: 0.2, v: 1, ease: "easeOutQuad" },
-        ]},
-        { prop: "w", keys: [
-          { t: 0, v: 40, ease: "linear" },
-          { t: 0.4, v: 420, ease: "easeOutBack" },
-        ]},
-      ]);
-      const txt = layer("text", "テキスト", 0, 3, {
-        x: cx, y: cy, fontSize: 30, color: "#ffffff", align: "center",
-        bold: true, text: "今回の目標\n① 構成を固める\n② 実装して公開", opacity: 1,
-      }, [
-        { prop: "reveal", keys: [
-          { t: 0.45, v: 0, ease: "linear" },
-          { t: 0.9, v: 1, ease: "linear" },
-        ]},
-        { prop: "opacity", keys: [
-          { t: 0.44, v: 0, ease: "linear" },
-          { t: 0.46, v: 1, ease: "linear" },
-        ]},
-      ]);
+    desc: "枠が時計回りに回転しながら現れ、その後に文字が出現。枠とテキストは別レイヤーで編集可。",
+    build() {
+      const frame = layer({
+        name: "枠", type: "rect", start: 0, end: 3, row: 0, color: "#4fd1c5",
+        status: {
+          angle: anim(-90, 0, "decel", 0, 0.4),
+          opacity: anim(0, 100, "decel", 0, 0.2),
+        },
+        props: { w: 420, h: 220, radius: 16, fill: false, strokeWidth: 4, strokeColor: "#4fd1c5" },
+        tracks: [{ prop: "w", keys: [{ t: 0, v: 40 }, { t: 0.4, v: 420, ease: "easeOutBack" }] }],
+      });
+      const txt = layer({
+        name: "テキスト", type: "text", start: 0, end: 3, row: 1, color: "#8aa0ff",
+        props: { fontSize: 30, color: "#ffffff", align: "center", bold: true,
+          text: "今回の目標\n① 構成を固める\n② 実装して公開" },
+        tracks: [
+          { prop: "reveal", keys: [{ t: 0.45, v: 0 }, { t: 0.9, v: 1 }] },
+        ],
+      });
       return {
         layers: [frame, txt],
         params: [
-          { layer: frame.id, prop: "strokeColor", label: "枠の色", type: "color", static: true },
-          { layer: txt.id, prop: "text", label: "本文", type: "textarea", static: true },
-          { layer: txt.id, prop: "fontSize", label: "文字サイズ", type: "number", min: 8, max: 120, static: true },
-          { layer: txt.id, prop: "color", label: "文字色", type: "color", static: true },
+          { layer: frame.id, prop: "strokeColor", label: "枠の色", type: "color" },
+          { layer: txt.id, prop: "text", label: "本文", type: "textarea" },
+          { layer: txt.id, prop: "fontSize", label: "文字サイズ", type: "number", min: 8, max: 120 },
+          { layer: txt.id, prop: "color", label: "文字色", type: "color" },
         ],
       };
     },
   },
 
-  // 2) エフェクト系: 燃える紙(焦げ+炎の時間を揃えると一緒に燃える)
+  // 2) エフェクト: 燃える紙
   {
     id: "burning-paper",
     name: "炎上する紙",
     category: "effect",
-    desc: "上部からランダムに焦げるエフェクト+周囲の炎。焦げと炎の時間を揃えて一緒に燃える。",
-    build(cx, cy) {
-      const paper = layer("burningPaper", "燃える紙", 0, 4, {
-        x: cx, y: cy, w: 300, h: 380, color: "#f5f0e1",
-        text: "", seed: 11, burn: 0, fire: 0, opacity: 1,
-      }, [
-        // 焦げと炎の時間を揃える(どちらも 0.1→0.95 で進行)
-        { prop: "burn", keys: [
-          { t: 0.1, v: 0, ease: "linear" },
-          { t: 0.95, v: 1.1, ease: "easeInQuad" },
-        ]},
-        { prop: "fire", keys: [
-          { t: 0.1, v: 0, ease: "linear" },
-          { t: 0.5, v: 1, ease: "easeOutQuad" },
-          { t: 0.95, v: 0.2, ease: "easeInQuad" },
-        ]},
-      ]);
+    desc: "上部からランダムに焦げる+周囲の炎。焦げと炎の時間を揃えて一緒に燃える。",
+    build() {
+      const paper = layer({
+        name: "燃える紙", type: "burningPaper", start: 0, end: 4, row: 0, color: "#e8794a",
+        props: { w: 300, h: 380, color: "#f5f0e1", text: "", seed: 11, burn: 0, fire: 0 },
+        tracks: [
+          { prop: "burn", keys: [{ t: 0.1, v: 0 }, { t: 0.95, v: 1.1, ease: "easeInQuad" }] },
+          { prop: "fire", keys: [{ t: 0.1, v: 0 }, { t: 0.5, v: 1, ease: "easeOutQuad" }, { t: 0.95, v: 0.2, ease: "easeInQuad" }] },
+        ],
+      });
       return {
         layers: [paper],
         params: [
-          { layer: paper.id, prop: "text", label: "紙の文字", type: "text", static: true },
-          { layer: paper.id, prop: "seed", label: "焦げパターン", type: "number", min: 1, max: 999, static: true },
-          { layer: paper.id, prop: "color", label: "紙の色", type: "color", static: true },
-          { layer: paper.id, prop: "burn", label: "焦げ(キーフレーム)", type: "track", static: false },
-          { layer: paper.id, prop: "fire", label: "炎(キーフレーム)", type: "track", static: false },
+          { layer: paper.id, prop: "text", label: "紙の文字", type: "text" },
+          { layer: paper.id, prop: "seed", label: "焦げパターン", type: "number", min: 1, max: 999 },
+          { layer: paper.id, prop: "color", label: "紙の色", type: "color" },
+          { layer: paper.id, prop: "burn", label: "焦げ(キーフレーム)", type: "track" },
+          { layer: paper.id, prop: "fire", label: "炎(キーフレーム)", type: "track" },
         ],
       };
     },
   },
 
-  // 3) トランジション: 回転する十字の半直線ワイプで別素材が登場
+  // 3) トランジション: 十字回転ワイプ
   {
     id: "cross-wipe",
     name: "十字回転ワイプ",
     category: "transition",
-    desc: "画面端まで伸びる十字が回転し、通過領域から別素材(画像/動画)が登場。",
-    build(cx, cy) {
-      const wipe = layer("crossWipe", "十字ワイプ", 0, 2.5, {
-        x: cx, y: cy, color: "#ffd166", lineWidth: 4,
-        revealSrc: "", rotation: 0, extend: 0, opacity: 1,
-      }, [
-        { prop: "extend", keys: [
-          { t: 0, v: 0, ease: "easeOutCubic" },
-          { t: 0.5, v: 1, ease: "easeOutCubic" },
-        ]},
-        { prop: "rotation", keys: [
-          { t: 0, v: 0, ease: "linear" },
-          { t: 1, v: 360, ease: "easeInOutCubic" },
-        ]},
-      ]);
+    desc: "画面端まで伸びる十字が回転し、通過領域から別素材が登場。",
+    build() {
+      const wipe = layer({
+        name: "十字ワイプ", type: "crossWipe", start: 0, end: 2.5, row: 2, color: "#ffd166",
+        props: { color: "#ffd166", lineWidth: 4, revealSrc: "", spin: 0, extend: 0 },
+        tracks: [
+          { prop: "extend", keys: [{ t: 0, v: 0 }, { t: 0.5, v: 1, ease: "easeOutCubic" }] },
+          { prop: "spin", keys: [{ t: 0, v: 0 }, { t: 1, v: 360, ease: "easeInOutCubic" }] },
+        ],
+      });
       return {
         layers: [wipe],
         params: [
-          { layer: wipe.id, prop: "color", label: "線の色", type: "color", static: true },
-          { layer: wipe.id, prop: "lineWidth", label: "線の太さ", type: "number", min: 1, max: 20, static: true },
-          { layer: wipe.id, prop: "revealSrc", label: "登場素材", type: "image", static: true },
+          { layer: wipe.id, prop: "color", label: "線の色", type: "color" },
+          { layer: wipe.id, prop: "lineWidth", label: "線の太さ", type: "number", min: 1, max: 20 },
+          { layer: wipe.id, prop: "revealSrc", label: "登場素材", type: "image" },
         ],
       };
     },
   },
 
-  // 4) モーション: ブランコ(減衰振り子)
+  // 4) モーション: ブランコ
   {
     id: "swing",
     name: "ブランコ",
     category: "motion",
     desc: "吊り下げた素材が減衰しながら揺れる振り子運動。",
-    build(cx, cy) {
-      const sw = layer("swing", "ブランコ", 0, 4, {
-        x: cx, y: cy - 150, length: 200, amplitude: 35,
-        w: 160, h: 24, color: "#b5651d", ropeColor: "#8a7a5c",
-        damping: 1.2, cycles: 4, opacity: 1,
-      }, []);
+    build() {
+      const sw = layer({
+        name: "ブランコ", type: "swing", start: 0, end: 4, row: 0, color: "#b5651d",
+        status: { y: hold(-150) },
+        props: { length: 200, amplitude: 35, w: 160, h: 24, color: "#b5651d",
+          ropeColor: "#8a7a5c", damping: 1.2, cycles: 4 },
+      });
       return {
         layers: [sw],
         params: [
-          { layer: sw.id, prop: "amplitude", label: "振れ幅(度)", type: "number", min: 0, max: 90, static: true },
-          { layer: sw.id, prop: "length", label: "ロープ長", type: "number", min: 20, max: 500, static: true },
-          { layer: sw.id, prop: "damping", label: "減衰", type: "number", min: 0, max: 5, step: 0.1, static: true },
-          { layer: sw.id, prop: "cycles", label: "揺れ回数", type: "number", min: 1, max: 12, static: true },
-          { layer: sw.id, prop: "color", label: "座面の色", type: "color", static: true },
+          { layer: sw.id, prop: "amplitude", label: "振れ幅(度)", type: "number", min: 0, max: 90 },
+          { layer: sw.id, prop: "length", label: "ロープ長", type: "number", min: 20, max: 500 },
+          { layer: sw.id, prop: "damping", label: "減衰", type: "number", min: 0, max: 5, step: 0.1 },
+          { layer: sw.id, prop: "cycles", label: "揺れ回数", type: "number", min: 1, max: 12 },
+          { layer: sw.id, prop: "color", label: "座面の色", type: "color" },
         ],
       };
     },
   },
 
-  // 5) スタイル: 金属板の斜め光沢スイープ
+  // 5) スタイル: 金属板の光沢
   {
     id: "metal-sheen",
     name: "金属板の光沢",
     category: "style",
     desc: "角丸の金属板に、斜めの光沢が一瞬スイープして入る。",
-    build(cx, cy) {
-      const plate = layer("metalPlate", "金属板", 0, 2.5, {
-        x: cx, y: cy, w: 460, h: 160, radius: 24, sweep: -0.3, opacity: 1,
-      }, [
-        { prop: "sweep", keys: [
-          { t: 0.25, v: -0.3, ease: "linear" },
-          { t: 0.55, v: 1.3, ease: "easeInOutQuad" },
-        ]},
-      ]);
+    build() {
+      const plate = layer({
+        name: "金属板", type: "metalPlate", start: 0, end: 2.5, row: 0, color: "#9aa3b2",
+        props: { w: 460, h: 160, radius: 24, sweep: -0.3 },
+        tracks: [{ prop: "sweep", keys: [{ t: 0.25, v: -0.3 }, { t: 0.55, v: 1.3, ease: "easeInOutQuad" }] }],
+      });
       return {
         layers: [plate],
         params: [
-          { layer: plate.id, prop: "w", label: "幅", type: "number", min: 40, max: 2000, static: true },
-          { layer: plate.id, prop: "h", label: "高さ", type: "number", min: 40, max: 2000, static: true },
-          { layer: plate.id, prop: "radius", label: "角丸", type: "number", min: 0, max: 200, static: true },
-          { layer: plate.id, prop: "sweep", label: "光沢位置(キーフレーム)", type: "track", static: false },
+          { layer: plate.id, prop: "w", label: "幅", type: "number", min: 40, max: 2000 },
+          { layer: plate.id, prop: "h", label: "高さ", type: "number", min: 40, max: 2000 },
+          { layer: plate.id, prop: "radius", label: "角丸", type: "number", min: 0, max: 200 },
+          { layer: plate.id, prop: "sweep", label: "光沢位置(キーフレーム)", type: "track" },
         ],
       };
     },
   },
 
-  // 6) 合成/モーション: 回転しながら左へ移動し、軌跡からテキスト出現
+  // 6) 合成/モーション: 回転移動+軌跡テキスト
   {
     id: "spin-move-trail-text",
     name: "回転移動＋軌跡テキスト",
     category: "composed",
     desc: "四角形が回転しながら左へ移動し、移動後の軌跡から文字が出現。",
-    build(cx, cy) {
-      const box = layer("rect", "四角形", 0, 3, {
-        x: cx + 250, y: cy, w: 90, h: 90, radius: 10,
-        fill: true, color: "#f472b6", strokeWidth: 0, rotation: 0, opacity: 1,
-      }, [
-        { prop: "x", keys: [
-          { t: 0, v: cx + 250, ease: "easeInOutCubic" },
-          { t: 0.5, v: cx - 250, ease: "easeInOutCubic" },
-        ]},
-        { prop: "rotation", keys: [
-          { t: 0, v: 0, ease: "linear" },
-          { t: 0.5, v: 540, ease: "easeOutCubic" },
-        ]},
-      ]);
-      const txt = layer("text", "軌跡テキスト", 0, 3, {
-        x: cx, y: cy, fontSize: 48, color: "#ffffff", bold: true,
-        align: "center", text: "APPEAR", opacity: 1,
-      }, [
-        { prop: "reveal", keys: [
-          { t: 0.5, v: 0, ease: "linear" },
-          { t: 0.85, v: 1, ease: "linear" },
-        ]},
-        { prop: "opacity", keys: [
-          { t: 0.49, v: 0, ease: "linear" },
-          { t: 0.51, v: 1, ease: "linear" },
-        ]},
-      ]);
+    build() {
+      const box = layer({
+        name: "四角形", type: "rect", start: 0, end: 3, row: 1, color: "#f472b6",
+        status: {
+          x: anim(250, -250, "accelDecel", 0, 0.5),
+          angle: anim(0, 540, "decel", 0, 0.5),
+        },
+        props: { w: 90, h: 90, radius: 10, fill: true, color: "#f472b6", strokeWidth: 0 },
+      });
+      const txt = layer({
+        name: "軌跡テキスト", type: "text", start: 0, end: 3, row: 0, color: "#8aa0ff",
+        props: { fontSize: 48, color: "#ffffff", bold: true, align: "center", text: "APPEAR" },
+        tracks: [{ prop: "reveal", keys: [{ t: 0.5, v: 0 }, { t: 0.85, v: 1 }] }],
+      });
       return {
         layers: [box, txt],
         params: [
-          { layer: box.id, prop: "color", label: "四角形の色", type: "color", static: true },
-          { layer: txt.id, prop: "text", label: "出現テキスト", type: "text", static: true },
-          { layer: txt.id, prop: "fontSize", label: "文字サイズ", type: "number", min: 8, max: 160, static: true },
-          { layer: txt.id, prop: "color", label: "文字色", type: "color", static: true },
+          { layer: box.id, prop: "color", label: "四角形の色", type: "color" },
+          { layer: txt.id, prop: "text", label: "出現テキスト", type: "text" },
+          { layer: txt.id, prop: "fontSize", label: "文字サイズ", type: "number", min: 8, max: 160 },
+          { layer: txt.id, prop: "color", label: "文字色", type: "color" },
+        ],
+      };
+    },
+  },
+
+  // 7) 単体素材: 画像 / テキスト / 四角形(土台テスト用の素のパーツ)
+  {
+    id: "plain-text",
+    name: "テキスト(単体)",
+    category: "composed",
+    desc: "常設ステータスだけで動かせる素のテキスト。中間点の練習に最適。",
+    build() {
+      const txt = layer({
+        name: "テキスト", type: "text", start: 0, end: 4, row: 0, color: "#8aa0ff",
+        props: { fontSize: 48, color: "#ffffff", bold: true, align: "center", text: "テキスト" },
+      });
+      return {
+        layers: [txt],
+        params: [
+          { layer: txt.id, prop: "text", label: "本文", type: "textarea" },
+          { layer: txt.id, prop: "fontSize", label: "文字サイズ", type: "number", min: 8, max: 200 },
+          { layer: txt.id, prop: "color", label: "文字色", type: "color" },
+        ],
+      };
+    },
+  },
+  {
+    id: "plain-image",
+    name: "画像(単体)",
+    category: "composed",
+    desc: "PCから読み込んだ画像を常設ステータスで動かす素の素材。",
+    build() {
+      const img = layer({
+        name: "画像", type: "image", start: 0, end: 4, row: 0, color: "#5570e8",
+        props: { src: "", label: "画像", w: 320, h: 320 },
+      });
+      return {
+        layers: [img],
+        params: [
+          { layer: img.id, prop: "src", label: "画像ファイル", type: "image" },
+          { layer: img.id, prop: "w", label: "幅", type: "number", min: 1, max: 4096 },
+          { layer: img.id, prop: "h", label: "高さ", type: "number", min: 1, max: 4096 },
         ],
       };
     },
   },
 ];
 const CATEGORIES = {
-  composed: "合成(分離可)",
+  composed: "合成/単体",
   effect: "エフェクト",
   transition: "トランジション",
   motion: "モーション",
@@ -1250,198 +1696,199 @@ function getPreset(id) {
 
 
 /* ---- js/inspector.js ---- */
-// inspector.js — 右側の詳細設定パネル。選択レイヤーのプロパティ編集を描画する。
+// inspector.js — 右の詳細設定パネル(YMM4風: 全般 + 常設ステータス + 中間点 + 固有設定)。
+
+
+// 常設ステータスの定義(表示順・ラベル・範囲・単位)
+const STATUS_DEFS = [
+  { key: "x", label: "X座標", step: 1, unit: "px" },
+  { key: "y", label: "Y座標", step: 1, unit: "px" },
+  { key: "z", label: "Z座標(奥行)", step: 1, unit: "" },
+  { key: "opacity", label: "不透明度", step: 1, min: 0, max: 100, unit: "%" },
+  { key: "scale", label: "拡大率", step: 1, min: 0, max: 1000, unit: "%" },
+  { key: "aspect", label: "縦横比", step: 1, min: 1, max: 1000, unit: "%" },
+  { key: "angle", label: "回転角", step: 1, unit: "°" },
+];
 function renderInspector(container, layer, ctx) {
-  // ctx: { onChange(), onDelete(layerId), requestImage(cb), preset }
+  // ctx: { onChange(), onDelete(id), requestImage(cb), preset, project, state }
   container.innerHTML = "";
   if (!layer) {
     container.innerHTML = '<p class="placeholder">素材を選択すると詳細がここに表示されます。</p>';
     return;
   }
 
-  const sec = document.createElement("div");
-  sec.className = "insp-section";
-  const h = document.createElement("h4");
-  h.textContent = `${layer.name}（${layer.type}）`;
-  sec.appendChild(h);
+  // ===== 全般 =====
+  const gen = section("全般");
+  rowText(gen, "名前", layer, "name", ctx);
+  // 開始/長さ(秒 + フレーム表示)
+  const fps = ctx.project ? ctx.project.fps : 30;
+  rowNumber(gen, "開始(秒)", layer, "start", { min: 0, step: 0.1 }, ctx);
+  const lenRow = rowWrap(gen, `長さ(秒) / ${Math.round((layer.end - layer.start) * fps)}フレーム`);
+  const lenInp = el("input", { type: "number", min: 0.1, step: 0.1, value: +(layer.end - layer.start).toFixed(2) });
+  lenInp.oninput = () => { layer.end = layer.start + Math.max(0.1, parseFloat(lenInp.value) || 0.1); ctx.onChange(); };
+  lenRow.appendChild(lenInp);
+  rowNumber(gen, "レイヤー(層)", layer, "row", { min: 0, max: 99, step: 1 }, ctx);
+  rowColor(gen, "アイテムの色", layer, "color", ctx);
+  rowSelect(gen, "合成モード", layer, "blend",
+    [["normal","通常"],["add","加算"],["screen","スクリーン"],["multiply","乗算"],
+     ["overlay","オーバーレイ"],["lighten","比較(明)"],["darken","比較(暗)"]], ctx);
+  const flags = rowWrap(gen, "表示制御");
+  flags.appendChild(checkbox("非表示", layer, "hidden", ctx));
+  flags.appendChild(checkbox("ロック", layer, "locked", ctx));
+  flags.appendChild(checkbox("左右反転", layer, "flipH", ctx));
+  rowTextarea(gen, "備考", layer, "note", ctx);
+  container.appendChild(gen);
 
-  // 共通: 位置/不透明度/尺
-  addNumber(sec, "開始(秒)", layer, "start", { min: 0, step: 0.1, top: true }, ctx);
-  addNumber(sec, "終了(秒)", layer, "end", { min: 0.1, step: 0.1, top: true }, ctx);
-  if ("x" in layer.props) addNumber(sec, "X位置", layer.props, "x", { step: 1 }, ctx);
-  if ("y" in layer.props) addNumber(sec, "Y位置", layer.props, "y", { step: 1 }, ctx);
-  if ("opacity" in layer.props)
-    addNumber(sec, "不透明度(基本値)", layer.props, "opacity", { min: 0, max: 1, step: 0.05 }, ctx);
+  // ===== 描画(常設ステータス + 中間点) =====
+  const draw = section("描画 / 常設ステータス");
+  const local = currentLocal(layer, ctx);
+  for (const def of STATUS_DEFS) {
+    renderStatusRow(draw, layer, def, local, ctx);
+  }
+  // フェード(秒数のみ)
+  rowNumber(draw, "フェードイン(秒)", layer, "fadeIn", { min: 0, step: 0.1 }, ctx);
+  rowNumber(draw, "フェードアウト(秒)", layer, "fadeOut", { min: 0, step: 0.1 }, ctx);
+  container.appendChild(draw);
 
-  container.appendChild(sec);
-
-  // プリセット定義のパラメータ(あれば優先表示)
+  // ===== プリセット調整(素材固有パラメータ) =====
   const params = (ctx.preset && ctx.preset.params) || [];
   const mine = params.filter((p) => p.layer === layer.id);
   if (mine.length) {
-    const ps = document.createElement("div");
-    ps.className = "insp-section";
-    const ph = document.createElement("h4");
-    ph.textContent = "プリセット調整";
-    ps.appendChild(ph);
+    const ps = section("この素材の設定");
     for (const p of mine) renderParam(ps, layer, p, ctx);
     container.appendChild(ps);
   }
 
-  // その他の静的プロパティ(色/文字など)
-  const other = document.createElement("div");
-  other.className = "insp-section";
-  const oh = document.createElement("h4");
-  oh.textContent = "プロパティ";
-  other.appendChild(oh);
-  const shown = new Set(["x", "y", "opacity"]);
-  mine.forEach((p) => shown.add(p.prop));
-  let any = false;
-  for (const key of Object.keys(layer.props)) {
-    if (shown.has(key)) continue;
-    any = true;
-    addPropAuto(other, layer, key, ctx);
-  }
-  if (any) container.appendChild(other);
-
-  // 操作
-  const act = document.createElement("div");
-  act.className = "insp-actions";
-  const del = document.createElement("button");
-  del.className = "btn btn-del btn-xs";
-  del.textContent = "このレイヤーを削除";
+  // ===== 操作 =====
+  const act = el("div", { class: "insp-actions" });
+  const del = el("button", { class: "btn btn-del btn-xs" }); del.textContent = "このレイヤーを削除";
   del.onclick = () => ctx.onDelete(layer.id);
-  act.appendChild(del);
+  const dup = el("button", { class: "btn btn-xs" }); dup.textContent = "複製";
+  dup.onclick = () => ctx.onDuplicate && ctx.onDuplicate(layer.id);
+  act.append(dup, del);
   container.appendChild(act);
 }
 
-function renderParam(parent, layer, p, ctx) {
-  if (p.type === "track") {
-    renderTrackEditor(parent, layer, p.prop, p.label, ctx);
-    return;
+// 現在の再生時刻を、このレイヤー内のローカル進捗(0..1)に変換
+function currentLocal(layer, ctx) {
+  const t = ctx.state ? ctx.state.time : layer.start;
+  const dur = Math.max(1e-6, layer.end - layer.start);
+  return Math.min(1, Math.max(0, (t - layer.start) / dur));
+}
+
+// ---- 常設ステータス1項目(現在値 + 中間点一覧) ----
+function renderStatusRow(parent, layer, def, local, ctx) {
+  if (!layer.status[def.key]) layer.status[def.key] = [{ t: 0, v: 0, interp: "linear" }];
+  const points = layer.status[def.key];
+
+  const box = el("div", { class: "status-item" });
+  const head = el("div", { class: "status-head" });
+  const title = el("span", { class: "status-title" });
+  title.textContent = def.label + (def.unit ? `（${def.unit}）` : "");
+  const cur = el("input", { type: "number", step: def.step, class: "status-cur" });
+  cur.value = round2(evalPoints(points, local));
+  // 現在値の編集 = 「現在のローカル位置に最も近い中間点」を書き換える(単一点ならその点)
+  cur.oninput = () => {
+    const v = parseFloat(cur.value);
+    if (isNaN(v)) return;
+    const idx = nearestPointIndex(points, local);
+    points[idx].v = clampDef(v, def);
+    ctx.onChange();
+  };
+  const addBtn = el("button", { class: "btn btn-xs", title: "現在位置に中間点を追加" });
+  addBtn.textContent = "◆+";
+  addBtn.onclick = () => {
+    const v = evalPoints(points, local);
+    points.push({ t: round3(local), v, interp: "linear" });
+    points.sort((a, b) => a.t - b.t);
+    ctx.onChange();
+  };
+  head.append(title, cur, addBtn);
+  box.appendChild(head);
+
+  // 中間点が2つ以上あるときだけ一覧を出す
+  if (points.length > 1) {
+    const list = el("div", { class: "point-list" });
+    points.forEach((pt, i) => {
+      const r = el("div", { class: "point-row" });
+      const tIn = el("input", { type: "number", step: 0.01, min: 0, max: 1, value: round3(pt.t), title: "位置(0〜1)" });
+      tIn.oninput = () => { pt.t = clamp01(parseFloat(tIn.value)); ctx.onChange(); };
+      const vIn = el("input", { type: "number", step: def.step, value: round2(pt.v), title: "値" });
+      vIn.oninput = () => { pt.v = clampDef(parseFloat(vIn.value), def); ctx.onChange(); };
+      // 補間方法(2点目以降=「この点に至る区間」の補間)
+      const sel = el("select", { title: "この点までの補間方法" });
+      if (i === 0) {
+        sel.disabled = true;
+        sel.appendChild(opt("start", "始点"));
+      } else {
+        for (const k of INTERP_KEYS) {
+          const o = opt(k, INTERPOLATIONS[k].label);
+          if ((pt.interp || "linear") === k) o.selected = true;
+          sel.appendChild(o);
+        }
+        sel.onchange = () => { pt.interp = sel.value; ctx.onChange(); };
+      }
+      const del = el("button", { class: "btn btn-xs btn-del", title: "削除" });
+      del.textContent = "×";
+      del.onclick = () => {
+        if (points.length <= 1) return;
+        points.splice(i, 1); ctx.onChange();
+      };
+      r.append(tIn, vIn, sel, del);
+      list.appendChild(r);
+    });
+    box.appendChild(list);
   }
+  parent.appendChild(box);
+}
+
+function nearestPointIndex(points, local) {
+  if (points.length === 1) return 0;
+  let best = 0, bd = Infinity;
+  points.forEach((p, i) => { const d = Math.abs(p.t - local); if (d < bd) { bd = d; best = i; } });
+  return best;
+}
+
+// ---- 素材固有パラメータ ----
+function renderParam(parent, layer, p, ctx) {
+  if (p.type === "track") { renderTrackEditor(parent, layer, p.prop, p.label, ctx); return; }
   if (p.type === "image") {
     const row = rowWrap(parent, p.label);
-    const btn = document.createElement("button");
-    btn.className = "btn btn-xs";
+    const btn = el("button", { class: "btn btn-xs" });
     btn.textContent = layer.props[p.prop] ? "画像を変更" : "画像を選択";
-    btn.onclick = () =>
-      ctx.requestImage((key) => { layer.props[p.prop] = key; ctx.onChange(); });
+    btn.onclick = () => ctx.requestImage((key) => { layer.props[p.prop] = key; ctx.onChange(); });
     row.appendChild(btn);
     return;
   }
-  const target = p.prop in layer.props ? layer.props : layer;
-  if (p.type === "textarea") addTextarea(parent, p.label, target, p.prop, ctx);
-  else if (p.type === "text") addText(parent, p.label, target, p.prop, ctx);
-  else if (p.type === "color") addColor(parent, p.label, target, p.prop, ctx);
-  else if (p.type === "number")
-    addNumber(parent, p.label, target, p.prop, { min: p.min, max: p.max, step: p.step || 1 }, ctx);
+  const target = layer.props;
+  if (p.type === "textarea") rowTextarea(parent, p.label, target, p.prop, ctx);
+  else if (p.type === "text") rowText(parent, p.label, target, p.prop, ctx);
+  else if (p.type === "color") rowColor(parent, p.label, target, p.prop, ctx);
+  else if (p.type === "number") rowNumber(parent, p.label, target, p.prop, { min: p.min, max: p.max, step: p.step || 1 }, ctx);
 }
 
-function addPropAuto(parent, layer, key, ctx) {
-  const v = layer.props[key];
-  if (typeof v === "boolean") {
-    const row = rowWrap(parent, key);
-    const inp = document.createElement("input");
-    inp.type = "checkbox"; inp.checked = v;
-    inp.onchange = () => { layer.props[key] = inp.checked; ctx.onChange(); };
-    row.appendChild(inp);
-  } else if (typeof v === "number") {
-    addNumber(parent, key, layer.props, key, { step: 1 }, ctx);
-  } else if (typeof v === "string" && /^#?[0-9a-fA-F]{3,8}$/.test(v) && (key.toLowerCase().includes("color") )) {
-    addColor(parent, key, layer.props, key, ctx);
-  } else if (typeof v === "string") {
-    if (key === "text") addTextarea(parent, key, layer.props, key, ctx);
-    else addText(parent, key, layer.props, key, ctx);
-  }
-}
-
-// ---- 入力ヘルパ ----
-function rowWrap(parent, label) {
-  const row = document.createElement("div");
-  row.className = "insp-row";
-  const l = document.createElement("label");
-  l.textContent = label;
-  row.appendChild(l);
-  parent.appendChild(row);
-  return row;
-}
-function addNumber(parent, label, obj, key, opt, ctx) {
-  const row = rowWrap(parent, label);
-  const inp = document.createElement("input");
-  inp.type = "number";
-  if (opt.min != null) inp.min = opt.min;
-  if (opt.max != null) inp.max = opt.max;
-  inp.step = opt.step != null ? opt.step : 1;
-  inp.value = obj[key];
-  inp.oninput = () => { obj[key] = parseFloat(inp.value); ctx.onChange(); };
-  row.appendChild(inp);
-}
-function addText(parent, label, obj, key, ctx) {
-  const row = rowWrap(parent, label);
-  const inp = document.createElement("input");
-  inp.type = "text"; inp.value = obj[key] || "";
-  inp.oninput = () => { obj[key] = inp.value; ctx.onChange(); };
-  row.appendChild(inp);
-}
-function addTextarea(parent, label, obj, key, ctx) {
-  const row = rowWrap(parent, label);
-  const inp = document.createElement("textarea");
-  inp.value = obj[key] || "";
-  inp.oninput = () => { obj[key] = inp.value; ctx.onChange(); };
-  row.appendChild(inp);
-}
-function addColor(parent, label, obj, key, ctx) {
-  const row = rowWrap(parent, label);
-  const inp = document.createElement("input");
-  inp.type = "color"; inp.value = normColor(obj[key]);
-  inp.oninput = () => { obj[key] = inp.value; ctx.onChange(); };
-  row.appendChild(inp);
-}
-function normColor(c) {
-  if (!c) return "#ffffff";
-  if (c[0] !== "#") return "#ffffff";
-  if (c.length === 4) return "#" + c.slice(1).split("").map((x) => x + x).join("");
-  return c.slice(0, 7);
-}
-
-// ---- キーフレームトラック編集 ----
 function renderTrackEditor(parent, layer, prop, label, ctx) {
-  const row = rowWrap(parent, label + "（時間t=0〜1, 値, イージング）");
-  const box = document.createElement("div");
-  box.className = "track-editor";
+  const row = rowWrap(parent, label + "（t=0〜1, 値, イージング）");
+  const box = el("div", { class: "track-editor" });
   let track = (layer.tracks || []).find((t) => t.prop === prop);
-  if (!track) { track = { prop, keys: [] }; layer.tracks = layer.tracks || []; layer.tracks.push(track); }
-
+  if (!track) { track = { prop, keys: [] }; (layer.tracks ||= []).push(track); }
   function redraw() {
     box.innerHTML = "";
     track.keys.forEach((k, i) => {
-      const kr = document.createElement("div");
-      kr.className = "track-key";
-      const tIn = document.createElement("input");
-      tIn.type = "number"; tIn.step = 0.05; tIn.min = 0; tIn.max = 1; tIn.value = k.t;
-      tIn.title = "時間(0〜1)";
+      const kr = el("div", { class: "track-key" });
+      const tIn = el("input", { type: "number", step: 0.05, min: 0, max: 1, value: k.t });
       tIn.oninput = () => { k.t = parseFloat(tIn.value); ctx.onChange(); };
-      const vIn = document.createElement("input");
-      vIn.type = "number"; vIn.step = 0.05; vIn.value = k.v;
-      vIn.title = "値";
+      const vIn = el("input", { type: "number", step: 0.05, value: k.v });
       vIn.oninput = () => { k.v = parseFloat(vIn.value); ctx.onChange(); };
-      const eSel = document.createElement("select");
-      EASING_NAMES.forEach((name) => {
-        const o = document.createElement("option");
-        o.value = name; o.textContent = name;
-        if ((k.ease || "linear") === name) o.selected = true;
-        eSel.appendChild(o);
-      });
+      const eSel = el("select");
+      EASING_NAMES.forEach((name) => { const o = opt(name, name); if ((k.ease || "linear") === name) o.selected = true; eSel.appendChild(o); });
       eSel.onchange = () => { k.ease = eSel.value; ctx.onChange(); };
-      const del = document.createElement("button");
-      del.className = "btn btn-xs btn-del"; del.textContent = "×";
+      const del = el("button", { class: "btn btn-xs btn-del" }); del.textContent = "×";
       del.onclick = () => { track.keys.splice(i, 1); redraw(); ctx.onChange(); };
       kr.append(tIn, vIn, eSel, del);
       box.appendChild(kr);
     });
-    const add = document.createElement("button");
-    add.className = "btn btn-xs"; add.textContent = "+ キー追加";
+    const add = el("button", { class: "btn btn-xs" }); add.textContent = "+ キー追加";
     add.onclick = () => {
       const last = track.keys[track.keys.length - 1];
       track.keys.push({ t: last ? Math.min(1, last.t + 0.2) : 0, v: last ? last.v : 0, ease: "linear" });
@@ -1453,59 +1900,178 @@ function renderTrackEditor(parent, layer, prop, label, ctx) {
   row.appendChild(box);
 }
 
+// ---- 低レベルDOMヘルパ ----
+function el(tag, attrs) {
+  const e = document.createElement(tag);
+  if (attrs) for (const k in attrs) {
+    if (k === "class") e.className = attrs[k];
+    else e.setAttribute(k, attrs[k]);
+  }
+  if (attrs && "value" in attrs) e.value = attrs.value;
+  return e;
+}
+function opt(v, label) { const o = document.createElement("option"); o.value = v; o.textContent = label; return o; }
+function section(title) { const s = el("div", { class: "insp-section" }); const h = document.createElement("h4"); h.textContent = title; s.appendChild(h); return s; }
+function rowWrap(parent, label) { const r = el("div", { class: "insp-row" }); const l = document.createElement("label"); l.textContent = label; r.appendChild(l); parent.appendChild(r); return r; }
+
+function rowNumber(parent, label, obj, key, opt, ctx) {
+  const r = rowWrap(parent, label);
+  const i = el("input", { type: "number", step: opt.step ?? 1, value: obj[key] });
+  if (opt.min != null) i.min = opt.min; if (opt.max != null) i.max = opt.max;
+  i.oninput = () => { obj[key] = parseFloat(i.value); ctx.onChange(); };
+  r.appendChild(i);
+}
+function rowText(parent, label, obj, key, ctx) {
+  const r = rowWrap(parent, label);
+  const i = el("input", { type: "text", value: obj[key] || "" });
+  i.oninput = () => { obj[key] = i.value; ctx.onChange(); };
+  r.appendChild(i);
+}
+function rowTextarea(parent, label, obj, key, ctx) {
+  const r = rowWrap(parent, label);
+  const i = document.createElement("textarea"); i.value = obj[key] || "";
+  i.oninput = () => { obj[key] = i.value; ctx.onChange(); };
+  r.appendChild(i);
+}
+function rowColor(parent, label, obj, key, ctx) {
+  const r = rowWrap(parent, label);
+  const i = el("input", { type: "color", value: normColor(obj[key]) });
+  i.oninput = () => { obj[key] = i.value; ctx.onChange(); };
+  r.appendChild(i);
+}
+function rowSelect(parent, label, obj, key, options, ctx) {
+  const r = rowWrap(parent, label);
+  const s = el("select");
+  for (const [v, l] of options) { const o = opt(v, l); if ((obj[key] || options[0][0]) === v) o.selected = true; s.appendChild(o); }
+  s.onchange = () => { obj[key] = s.value; ctx.onChange(); };
+  r.appendChild(s);
+}
+function checkbox(label, obj, key, ctx) {
+  const w = el("label", { class: "chk" });
+  const i = el("input", { type: "checkbox" }); i.checked = !!obj[key];
+  i.onchange = () => { obj[key] = i.checked; ctx.onChange(); };
+  const span = document.createElement("span"); span.textContent = label;
+  w.append(i, span); return w;
+}
+
+function normColor(c) {
+  if (!c || c[0] !== "#") return "#ffffff";
+  if (c.length === 4) return "#" + c.slice(1).split("").map((x) => x + x).join("");
+  return c.slice(0, 7);
+}
+const round2 = (v) => Math.round(v * 100) / 100;
+const round3 = (v) => Math.round(v * 1000) / 1000;
+const clamp01 = (v) => Math.min(1, Math.max(0, isNaN(v) ? 0 : v));
+function clampDef(v, def) {
+  if (isNaN(v)) return 0;
+  if (def.min != null) v = Math.max(def.min, v);
+  if (def.max != null) v = Math.min(def.max, v);
+  return v;
+}
+
 
 /* ---- js/timeline.js ---- */
-// timeline.js — タイムラインUI。レイヤーをバーで表示、選択/尺調整/移動に対応。
+// timeline.js — タイムラインUI。
+//  - レイヤーを row(層)順に表示、アイテム色でバー描画
+//  - バー本体ドラッグ=移動 / 端ドラッグ=尺変更(ロック時は不可)
+//  - バー右クリック=中間点メニュー(常設ステータスのどれに点を打つか選ぶ)
 function renderTimeline(body, project, state, ctx) {
-  // ctx: { onSelect(id), onChange(), onToggleHidden(id) }
+  // ctx: { onSelect(id), onChange(), onToggleHidden(id), onAddPoint(id, statusKey, local) }
   body.innerHTML = "";
   const dur = project.duration;
 
-  for (const layer of project.layers) {
-    const row = document.createElement("div");
-    row.className = "tl-row";
+  const ordered = [...project.layers].sort((a, b) => (a.row || 0) - (b.row || 0));
 
-    const label = document.createElement("div");
-    label.className = "tl-label";
-    const eye = document.createElement("span");
-    eye.className = "eye";
+  for (const layer of ordered) {
+    const row = tlEl("div", { class: "tl-row" });
+
+    const label = tlEl("div", { class: "tl-label" });
+    const eye = tlEl("span", { class: "eye" });
     eye.textContent = layer.hidden ? "🙈" : "👁";
+    eye.title = "表示/非表示";
     eye.onclick = (e) => { e.stopPropagation(); ctx.onToggleHidden(layer.id); };
-    const name = document.createElement("span");
-    name.textContent = layer.name;
-    label.append(eye, name);
+    const lock = tlEl("span", { class: "eye" });
+    lock.textContent = layer.locked ? "🔒" : "🔓";
+    lock.title = "ロック";
+    lock.onclick = (e) => { e.stopPropagation(); layer.locked = !layer.locked; ctx.onChange(); };
+    const dot = tlEl("span", { class: "row-dot" }); dot.style.background = layer.color || "#5570e8";
+    const name = document.createElement("span"); name.textContent = `${layer.row ?? 0}: ${layer.name}`;
+    label.append(eye, lock, dot, name);
     label.onclick = () => ctx.onSelect(layer.id);
 
-    const track = document.createElement("div");
-    track.className = "tl-track";
-
-    const bar = document.createElement("div");
-    bar.className = "tl-bar" + (state.selectedId === layer.id ? " selected" : "");
-    const left = (layer.start / dur) * 100;
-    const width = ((layer.end - layer.start) / dur) * 100;
-    bar.style.left = left + "%";
-    bar.style.width = width + "%";
+    const track = tlEl("div", { class: "tl-track" });
+    const bar = tlEl("div", { class: "tl-bar" + (state.selectedId === layer.id ? " selected" : "") });
+    bar.style.left = (layer.start / dur) * 100 + "%";
+    bar.style.width = ((layer.end - layer.start) / dur) * 100 + "%";
+    bar.style.background = barGradient(layer.color || "#5570e8");
     bar.textContent = layer.name;
     bar.onclick = () => ctx.onSelect(layer.id);
 
-    const hL = document.createElement("div"); hL.className = "tl-handle left";
-    const hR = document.createElement("div"); hR.className = "tl-handle right";
-    bar.append(hL, hR);
+    // 中間点マーカー(全ステータスの点を小さく重ねて表示)
+    renderPointMarkers(bar, layer);
 
+    const hL = tlEl("div", { class: "tl-handle left" });
+    const hR = tlEl("div", { class: "tl-handle right" });
+    bar.append(hL, hR);
     setupDrag(bar, hL, hR, track, layer, project, ctx);
+
+    // 右クリックで中間点メニュー
+    bar.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      ctx.onSelect(layer.id);
+      const rect = track.getBoundingClientRect();
+      const globalSec = ((e.clientX - rect.left) / rect.width) * dur;
+      const local = tlClamp01((globalSec - layer.start) / Math.max(1e-6, layer.end - layer.start));
+      openPointMenu(e.clientX, e.clientY, layer, local, ctx);
+    });
 
     track.appendChild(bar);
     row.append(label, track);
     body.appendChild(row);
   }
 
-  // プレイヘッド
-  const head = document.createElement("div");
-  head.className = "tl-playhead";
-  head.id = "tlPlayhead";
+  const head = tlEl("div", { class: "tl-playhead" }); head.id = "tlPlayhead";
   body.appendChild(head);
   updatePlayhead(body, project, state.time);
 }
+
+function renderPointMarkers(bar, layer) {
+  const s = layer.status || {};
+  for (const key of Object.keys(s)) {
+    const pts = s[key];
+    if (!pts || pts.length < 2) continue;
+    for (const pt of pts) {
+      const m = tlEl("div", { class: "pt-marker" });
+      m.style.left = (pt.t * 100) + "%";
+      m.title = `${key} @ ${Math.round(pt.t * 100)}%`;
+      bar.appendChild(m);
+    }
+  }
+}
+
+// 右クリックメニュー(どのステータスに中間点を打つか)
+function openPointMenu(x, y, layer, local, ctx) {
+  closePointMenu();
+  const menu = tlEl("div", { class: "ctx-menu" });
+  menu.id = "ctxMenu";
+  const title = tlEl("div", { class: "ctx-title" });
+  title.textContent = `中間点を追加 (位置 ${Math.round(local * 100)}%)`;
+  menu.appendChild(title);
+  for (const [key, label] of STATUS_MENU) {
+    const item = tlEl("div", { class: "ctx-item" });
+    item.textContent = label;
+    item.onclick = () => { ctx.onAddPoint(layer.id, key, local); closePointMenu(); };
+    menu.appendChild(item);
+  }
+  document.body.appendChild(menu);
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = Math.min(x, vw - rect.width - 8) + "px";
+  menu.style.top = Math.min(y, vh - rect.height - 8) + "px";
+  setTimeout(() => document.addEventListener("mousedown", onDocDown, { once: true }), 0);
+}
+function onDocDown(e) { if (!e.target.closest || !e.target.closest("#ctxMenu")) closePointMenu(); }
+function closePointMenu() { const m = document.getElementById("ctxMenu"); if (m) m.remove(); }
 function updatePlayhead(body, project, time) {
   const head = body.querySelector("#tlPlayhead");
   if (!head) return;
@@ -1514,49 +2080,62 @@ function updatePlayhead(body, project, time) {
   const rowRect = firstTrack.getBoundingClientRect();
   const bodyRect = body.getBoundingClientRect();
   const offsetLeft = rowRect.left - bodyRect.left + body.scrollLeft;
-  const px = offsetLeft + (time / project.duration) * rowRect.width;
-  head.style.left = px + "px";
+  head.style.left = offsetLeft + (time / project.duration) * rowRect.width + "px";
 }
 
 function setupDrag(bar, hL, hR, track, layer, project, ctx) {
   let mode = null, startX = 0, origStart = 0, origEnd = 0;
   const dur = project.duration;
-
   const down = (m) => (e) => {
+    if (layer.locked) return;
+    if (e.button !== 0) return; // 左クリックのみ
     e.preventDefault(); e.stopPropagation();
-    mode = m; startX = e.clientX;
-    origStart = layer.start; origEnd = layer.end;
+    mode = m; startX = e.clientX; origStart = layer.start; origEnd = layer.end;
     document.addEventListener("mousemove", move);
     document.addEventListener("mouseup", up);
   };
   const move = (e) => {
     const rect = track.getBoundingClientRect();
-    const deltaSec = ((e.clientX - startX) / rect.width) * dur;
+    const delta = ((e.clientX - startX) / rect.width) * dur;
     if (mode === "move") {
       const len = origEnd - origStart;
-      let ns = origStart + deltaSec;
-      ns = Math.max(0, Math.min(dur - len, ns));
+      let ns = Math.max(0, Math.min(dur - len, origStart + delta));
       layer.start = ns; layer.end = ns + len;
     } else if (mode === "left") {
-      layer.start = Math.max(0, Math.min(layer.end - 0.1, origStart + deltaSec));
+      layer.start = Math.max(0, Math.min(layer.end - 0.1, origStart + delta));
     } else if (mode === "right") {
-      layer.end = Math.min(dur, Math.max(layer.start + 0.1, origEnd + deltaSec));
+      layer.end = Math.min(dur, Math.max(layer.start + 0.1, origEnd + delta));
     }
     ctx.onChange();
   };
-  const up = () => {
-    mode = null;
-    document.removeEventListener("mousemove", move);
-    document.removeEventListener("mouseup", up);
-  };
+  const up = () => { mode = null; document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); };
   bar.addEventListener("mousedown", down("move"));
   hL.addEventListener("mousedown", down("left"));
   hR.addEventListener("mousedown", down("right"));
 }
 
+function barGradient(hex) {
+  return `linear-gradient(180deg, ${lighten(hex, 18)}, ${hex})`;
+}
+function lighten(hex, amt) {
+  const c = hex.replace("#", "");
+  const n = c.length === 3 ? c.split("").map((x) => x + x).join("") : c;
+  let r = parseInt(n.slice(0, 2), 16), g = parseInt(n.slice(2, 4), 16), b = parseInt(n.slice(4, 6), 16);
+  r = Math.min(255, r + amt); g = Math.min(255, g + amt); b = Math.min(255, b + amt);
+  return `rgb(${r},${g},${b})`;
+}
+function tlClamp01(v) { return Math.min(1, Math.max(0, isNaN(v) ? 0 : v)); }
+function tlEl(tag, attrs) {
+  const e = document.createElement(tag);
+  if (attrs && attrs.class) e.className = attrs.class;
+  if (attrs && attrs.id) e.id = attrs.id;
+  return e;
+}
+
 
 /* ---- js/app.js ---- */
 // app.js — 状態管理・プレビュー再生・エクスポート・UI配線。
+
 
 
 
@@ -1644,10 +2223,13 @@ function buildLibrary() {
 function addPreset(id) {
   const preset = getPreset(id);
   if (!preset) return;
-  const built = preset.build(project.width / 2, project.height / 2);
-  // プリセットの尺を現在のプロジェクト長に合わせて配置(先頭に積む)
-  for (const l of built.layers) project.layers.push(l);
-  // パラメータ定義を蓄積(複数プリセット追加に対応)
+  const built = preset.build();
+  // 既存レイヤーと重ならないよう row(層) をずらして積む
+  const baseRow = project.layers.reduce((m, l) => Math.max(m, l.row || 0), -1) + 1;
+  for (const l of built.layers) {
+    l.row = (l.row || 0) + baseRow;
+    project.layers.push(l);
+  }
   state.activePresetParams.push(...built.params.map((p) => ({ ...p, presetId: id })));
   state.selectedId = built.layers[0].id;
   toast(`「${preset.name}」を追加しました`);
@@ -1665,16 +2247,32 @@ function presetContextFor(layer) {
   return { params };
 }
 
-// ---- 全体リフレッシュ ----
-function refresh() {
-  renderTimeline($("tlBody"), project, state, {
+// タイムライン用コールバック(共通)
+function timelineCtx() {
+  return {
     onSelect: (id) => { state.selectedId = id; refresh(); },
     onChange: () => drawInspectorAndStage(),
     onToggleHidden: (id) => {
       const l = project.layers.find((x) => x.id === id);
       if (l) { l.hidden = !l.hidden; refresh(); }
     },
-  });
+    onAddPoint: (id, key, local) => {
+      const l = project.layers.find((x) => x.id === id);
+      if (!l) return;
+      if (!l.status[key]) l.status[key] = [{ t: 0, v: 0, interp: "linear" }];
+      const pts = l.status[key];
+      const v = evalPoints(pts, local);
+      pts.push({ t: Math.round(local * 1000) / 1000, v, interp: "linear" });
+      pts.sort((a, b) => a.t - b.t);
+      toast("中間点を追加しました");
+      refresh();
+    },
+  };
+}
+
+// ---- 全体リフレッシュ ----
+function refresh() {
+  renderTimeline($("tlBody"), project, state, timelineCtx());
   drawInspectorAndStage();
 }
 
@@ -1682,6 +2280,7 @@ function drawInspectorAndStage() {
   const layer = selectedLayer();
   renderInspector($("inspectorBody"), layer, {
     preset: layer ? presetContextFor(layer) : null,
+    project, state,
     onChange: () => { drawStage(); updateBarsLight(); },
     onDelete: (id) => {
       project.layers = project.layers.filter((l) => l.id !== id);
@@ -1689,28 +2288,56 @@ function drawInspectorAndStage() {
       if (state.selectedId === id) state.selectedId = project.layers[0]?.id || null;
       refresh();
     },
+    onDuplicate: (id) => duplicateLayer(id),
     requestImage: (cb) => requestImage(cb),
   });
   drawStage();
 }
 
+// レイヤー複製(ステータス/tracksを深くコピー)
+function duplicateLayer(id) {
+  const src = project.layers.find((l) => l.id === id);
+  if (!src) return;
+  const copy = JSON.parse(JSON.stringify(src));
+  copy.id = "L" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  copy.name = src.name + " (複製)";
+  copy.row = project.layers.reduce((m, l) => Math.max(m, l.row || 0), 0) + 1;
+  project.layers.push(copy);
+  // プリセットパラメータ定義も複製(新IDに付け替え)
+  const dupParams = state.activePresetParams
+    .filter((p) => p.layer === id)
+    .map((p) => ({ ...p, layer: copy.id }));
+  state.activePresetParams.push(...dupParams);
+  state.selectedId = copy.id;
+  toast("レイヤーを複製しました");
+  refresh();
+}
+
 // タイムラインのバー位置だけ軽く更新(尺変更時)
 function updateBarsLight() {
-  renderTimeline($("tlBody"), project, state, {
-    onSelect: (id) => { state.selectedId = id; refresh(); },
-    onChange: () => drawInspectorAndStage(),
-    onToggleHidden: (id) => {
-      const l = project.layers.find((x) => x.id === id);
-      if (l) { l.hidden = !l.hidden; refresh(); }
-    },
-  });
+  renderTimeline($("tlBody"), project, state, timelineCtx());
+}
+
+// ---- 再生/一時停止アイコン ----
+const ICON_PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+const ICON_PAUSE = '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>';
+
+function updatePlayButton() {
+  const btn = $("btnPlay");
+  if (!btn) return;
+  btn.innerHTML = state.playing ? ICON_PAUSE : ICON_PLAY;
+  btn.title = state.playing ? "一時停止" : "再生";
 }
 
 // ---- 描画ループ ----
 function drawStage() {
   renderFrame(sctx, project, state.time, resources);
-  $("scrubber").value = Math.round((state.time / project.duration) * 1000);
-  $("timeLabel").textContent = state.time.toFixed(2) + "s";
+  const ratio = project.duration > 0 ? state.time / project.duration : 0;
+  const scr = $("scrubber");
+  scr.value = Math.round(ratio * 1000);
+  scr.style.setProperty("--fill", (ratio * 100).toFixed(1) + "%");
+  $("timeLabel").innerHTML =
+    `${state.time.toFixed(2)}<span class="sep">/</span>${project.duration.toFixed(2)}s`;
   updatePlayhead($("tlBody"), project, state.time);
 }
 
@@ -1746,13 +2373,15 @@ function wireTop() {
 
 // ---- 再生操作 ----
 function wireTransport() {
-  $("btnPlay").onclick = () => { state.playing = true; };
-  $("btnStop").onclick = () => { state.playing = false; state.time = 0; drawStage(); };
+  $("btnPlay").onclick = () => { state.playing = !state.playing; updatePlayButton(); };
+  $("btnStop").onclick = () => { state.playing = false; state.time = 0; updatePlayButton(); drawStage(); };
   $("scrubber").addEventListener("input", (e) => {
     state.playing = false;
+    updatePlayButton();
     state.time = (e.target.value / 1000) * project.duration;
     drawStage();
   });
+  updatePlayButton();
 }
 
 // ---- 画像読み込み ----

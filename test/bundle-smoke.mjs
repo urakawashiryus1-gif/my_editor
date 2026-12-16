@@ -9,7 +9,8 @@ const bundle = readFileSync(new URL("../app.bundle.js", import.meta.url), "utf8"
 function makeEl(id) {
   const children = [];
   const el = {
-    id, value: "", textContent: "", innerHTML: "", className: "", style: {},
+    id, value: "", textContent: "", innerHTML: "", className: "",
+    style: { setProperty() {}, removeProperty() {}, getPropertyValue: () => "" },
     children, files: [],
     classList: { add() {}, remove() {}, toggle() {} },
     appendChild(c) { children.push(c); return c; },

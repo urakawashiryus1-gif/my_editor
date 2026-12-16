@@ -1,32 +1,31 @@
-// renderer.js — レイヤー描画エンジン。
-// データモデル:
-//   project = { width, height, fps, duration(sec), bg, layers: [layer...] }
-//   layer = {
-//     id, name, type, start(sec), end(sec),
-//     props: { ...静的プロパティ },
-//     tracks: [ { prop, keys:[{t(0..1 ローカル), v, ease}] } ],  // ローカル=レイヤー内の相対時間
-//   }
-// 各レイヤー type に対応する描画関数を drawers に定義する。
+// renderer.js — レイヤー描画エンジン(YMM4風 常設ステータス対応版)。
+//
+// 役割分担:
+//   - 常設ステータス(X/Y/Z/不透明度/拡大率/縦横比/角度/左右反転)は renderFrame が
+//     各ドロワーの"外側"で一律に適用する(translate/rotate/scale/globalAlpha)。
+//   - 各ドロワーは「原点中心のローカル座標」に中身だけを描く。
+//     → 素材固有の演出(焦げ/光沢/振り子 等)は props と tracks(従来方式)で保持。
+//
+// 旧データとの互換: props.x/y/opacity/rotation があっても、常設ステータス status が
+// あればそちらを優先する。status が無い場合は defaultStatus を使う。
 
 import { applyEasing, lerp } from "./easing.js";
+import { evalStatus, localProgress } from "./status.js";
 
-// レイヤーの指定プロパティの、グローバル秒 time における値を求める
+// 素材固有プロパティ(tracks=従来キーフレーム)の評価。常設ステータスとは別系統。
 export function evalProp(layer, prop, time) {
-  const base = layer.props[prop];
+  const base = layer.props ? layer.props[prop] : undefined;
   const track = (layer.tracks || []).find((t) => t.prop === prop);
   if (!track || track.keys.length === 0) return base;
-
-  const dur = Math.max(0.0001, layer.end - layer.start);
-  const local = (time - layer.start) / dur; // 0..1
+  const dur = Math.max(1e-6, layer.end - layer.start);
+  const local = (time - layer.start) / dur;
   const keys = track.keys;
-
   if (local <= keys[0].t) return keys[0].v;
   if (local >= keys[keys.length - 1].t) return keys[keys.length - 1].v;
-
   for (let i = 0; i < keys.length - 1; i++) {
     const a = keys[i], b = keys[i + 1];
     if (local >= a.t && local <= b.t) {
-      const span = Math.max(0.0001, b.t - a.t);
+      const span = Math.max(1e-6, b.t - a.t);
       const p = applyEasing(b.ease || "linear", (local - a.t) / span);
       if (typeof a.v === "number") return lerp(a.v, b.v, p);
       return p < 1 ? a.v : b.v;
@@ -35,10 +34,8 @@ export function evalProp(layer, prop, time) {
   return base;
 }
 
-// レイヤーのローカル進捗(0..1)。範囲外は clamp。
 export function layerProgress(layer, time) {
-  const dur = Math.max(0.0001, layer.end - layer.start);
-  return Math.min(1, Math.max(0, (time - layer.start) / dur));
+  return localProgress(layer, time);
 }
 
 // 角丸矩形パス
@@ -53,7 +50,6 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-// 擬似乱数(シード固定) — 焦げ/炎のランダム性を再現可能にする
 function mulberry32(seed) {
   let a = seed >>> 0;
   return function () {
@@ -65,19 +61,13 @@ function mulberry32(seed) {
 }
 
 // ---- 各レイヤータイプの描画関数 ----
+// 前提: ctx は既に常設ステータスで translate/rotate/scale/globalAlpha 済み。
+//       各ドロワーは原点中心にローカル描画する(x/y/opacity/angle を自分で読まない)。
 const drawers = {
-  // 角丸矩形(枠/板)
   rect(ctx, layer, time, g) {
     const p = (k) => evalProp(layer, k, time);
     const w = p("w"), h = p("h");
-    const cx = p("x"), cy = p("y");
-    const rot = (p("rotation") || 0) * Math.PI / 180;
-    const alpha = p("opacity");
     const radius = p("radius") || 0;
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.translate(cx, cy);
-    ctx.rotate(rot);
     roundRectPath(ctx, -w / 2, -h / 2, w, h, radius);
     if (p("fill")) { ctx.fillStyle = layer.props.color || "#4fd1c5"; ctx.fill(); }
     if (p("strokeWidth") > 0) {
@@ -85,56 +75,44 @@ const drawers = {
       ctx.strokeStyle = layer.props.strokeColor || "#ffffff";
       ctx.stroke();
     }
-    ctx.restore();
   },
 
-  // テキスト(行ごと/文字ごと出現に対応)
   text(ctx, layer, time, g) {
     const p = (k) => evalProp(layer, k, time);
-    const cx = p("x"), cy = p("y");
-    const alpha = p("opacity");
     const size = p("fontSize");
-    const reveal = p("reveal"); // 0..1 表示割合
+    const reveal = p("reveal");
     const text = layer.props.text || "";
     const lines = text.split("\n");
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.translate(cx, cy);
     ctx.font = `${layer.props.bold ? "bold " : ""}${size}px ${layer.props.font || "sans-serif"}`;
     ctx.fillStyle = layer.props.color || "#ffffff";
     ctx.textAlign = layer.props.align || "center";
     ctx.textBaseline = "middle";
-    const lineH = size * 1.4;
+    const lineH = size * (layer.props.lineHeight || 1.4);
     const totalChars = text.replace(/\n/g, "").length || 1;
     let shown = Math.round(totalChars * (reveal == null ? 1 : reveal));
     let count = 0;
     const startY = -((lines.length - 1) * lineH) / 2;
     for (let i = 0; i < lines.length; i++) {
-      let line = lines[i];
       let out = "";
-      for (const ch of line) {
-        if (count < shown) { out += ch; count++; }
+      for (const ch of lines[i]) if (count < shown) { out += ch; count++; }
+      if (out) {
+        if (layer.props.strokeColor && (layer.props.strokeWidth || 0) > 0) {
+          ctx.lineWidth = layer.props.strokeWidth;
+          ctx.strokeStyle = layer.props.strokeColor;
+          ctx.strokeText(out, 0, startY + i * lineH);
+        }
+        ctx.fillText(out, 0, startY + i * lineH);
       }
-      if (out) ctx.fillText(out, 0, startY + i * lineH);
     }
-    ctx.restore();
   },
 
-  // 画像(ユーザー読み込み/生成素材のプレースホルダ)
   image(ctx, layer, time, g) {
     const p = (k) => evalProp(layer, k, time);
     const img = g.images[layer.props.src];
     const w = p("w"), h = p("h");
-    const cx = p("x"), cy = p("y");
-    const rot = (p("rotation") || 0) * Math.PI / 180;
-    ctx.save();
-    ctx.globalAlpha = p("opacity");
-    ctx.translate(cx, cy);
-    ctx.rotate(rot);
-    if (img && img.complete) {
+    if (img && img.complete && img.naturalWidth) {
       ctx.drawImage(img, -w / 2, -h / 2, w, h);
     } else {
-      // プレースホルダ
       roundRectPath(ctx, -w / 2, -h / 2, w, h, 6);
       ctx.fillStyle = "#2b3245"; ctx.fill();
       ctx.strokeStyle = "#4a5578"; ctx.lineWidth = 2; ctx.stroke();
@@ -142,21 +120,14 @@ const drawers = {
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillText(layer.props.label || "画像", 0, 0);
     }
-    ctx.restore();
   },
 
-  // 金属板の斜め光沢スイープ
   metalPlate(ctx, layer, time, g) {
     const p = (k) => evalProp(layer, k, time);
     const w = p("w"), h = p("h");
-    const cx = p("x"), cy = p("y");
     const radius = p("radius");
-    const sweep = p("sweep"); // -0.3..1.3 で左から右へ
-    ctx.save();
-    ctx.globalAlpha = p("opacity");
-    ctx.translate(cx, cy);
+    const sweep = p("sweep");
     roundRectPath(ctx, -w / 2, -h / 2, w, h, radius);
-    // ベースの金属グラデーション
     const base = ctx.createLinearGradient(0, -h / 2, 0, h / 2);
     base.addColorStop(0, "#9aa3b2");
     base.addColorStop(0.5, "#6b7280");
@@ -166,7 +137,6 @@ const drawers = {
     ctx.save();
     roundRectPath(ctx, -w / 2, -h / 2, w, h, radius);
     ctx.clip();
-    // 斜めの光沢ハイライト
     const sx = -w * 0.8 + sweep * w * 1.6;
     const grad = ctx.createLinearGradient(sx - w * 0.2, -h, sx + w * 0.2, h);
     grad.addColorStop(0, "rgba(255,255,255,0)");
@@ -175,46 +145,33 @@ const drawers = {
     ctx.fillStyle = grad;
     ctx.fillRect(-w, -h, 2 * w, 2 * h);
     ctx.restore();
-    // 縁のハイライト
     roundRectPath(ctx, -w / 2, -h / 2, w, h, radius);
     ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,0.4)"; ctx.stroke();
-    ctx.restore();
   },
 
-  // 燃える紙(焦げ + 炎)。burn(0..1) で進行。
   burningPaper(ctx, layer, time, g) {
     const p = (k) => evalProp(layer, k, time);
     const w = p("w"), h = p("h");
-    const cx = p("x"), cy = p("y");
-    const burn = p("burn");          // 焦げ進行 0..1
-    const fire = p("fire");          // 炎の強さ 0..1
+    const burn = p("burn");
+    const fire = p("fire");
     const seed = layer.props.seed || 7;
     const rnd = mulberry32(seed);
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.globalAlpha = p("opacity");
-    // 紙
     roundRectPath(ctx, -w / 2, -h / 2, w, h, 4);
     ctx.fillStyle = layer.props.color || "#f5f0e1"; ctx.fill();
-    // テキスト(任意)
     if (layer.props.text) {
       ctx.fillStyle = "#333"; ctx.font = "18px serif";
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillText(layer.props.text, 0, 0);
     }
-    // 上部からの焦げ(ノイズ状のエッジ)
     ctx.save();
     roundRectPath(ctx, -w / 2, -h / 2, w, h, 4); ctx.clip();
     const burnH = h * burn;
-    const cols = 40;
-    const colW = w / cols;
+    const cols = 40, colW = w / cols;
     ctx.fillStyle = "#1a1410";
     for (let i = 0; i < cols; i++) {
       const jitter = (rnd() - 0.5) * 24 + Math.sin(i * 0.9 + seed) * 8;
-      const colBurn = Math.max(0, burnH + jitter);
-      ctx.fillRect(-w / 2 + i * colW, -h / 2, colW + 1, colBurn);
+      ctx.fillRect(-w / 2 + i * colW, -h / 2, colW + 1, Math.max(0, burnH + jitter));
     }
-    // 焦げの縁(オレンジの燃焼ライン)
     if (burn > 0.02 && burn < 0.99) {
       ctx.fillStyle = "rgba(255,120,20,0.8)";
       for (let i = 0; i < cols; i++) {
@@ -224,14 +181,13 @@ const drawers = {
       }
     }
     ctx.restore();
-    // 炎(紙の周囲)
     if (fire > 0.01) {
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
       const flames = 60;
       for (let i = 0; i < flames; i++) {
-        const t = i / flames;
-        const edge = -w / 2 + t * w;
+        const tt = i / flames;
+        const edge = -w / 2 + tt * w;
         const flicker = rnd();
         const fh = (20 + flicker * 40) * fire;
         const baseY = -h / 2 + h * burn;
@@ -249,39 +205,29 @@ const drawers = {
       }
       ctx.restore();
     }
-    ctx.restore();
   },
 
-  // 回転する十字の半直線ワイプ。cross が回転し、通過領域に revealLayer を出す。
+  // 回転する十字の半直線ワイプ(ローカル中心)。角度は素材固有の spin で持つ。
   crossWipe(ctx, layer, time, g) {
     const p = (k) => evalProp(layer, k, time);
-    const cx = p("x"), cy = p("y");
-    const rot = (p("rotation") || 0) * Math.PI / 180;
-    const extend = p("extend"); // 線の伸び 0..1
-    const W = g.width, H = g.height;
-    const maxLen = Math.hypot(W, H);
-    ctx.save();
-    // 下地の被リビール素材(あれば)をワイプで出す
+    const spin = (p("spin") || 0) * Math.PI / 180; // 素材固有の回転
+    const extend = p("extend");
+    const maxLen = Math.hypot(g.width, g.height);
     const target = g.images[layer.props.revealSrc];
-    if (target && target.complete) {
+    if (target && target.complete && target.naturalWidth) {
       ctx.save();
-      // 回転角に沿った扇状のクリップで徐々に出現
       const reveal = Math.min(1, extend);
-      ctx.translate(cx, cy);
       ctx.beginPath();
       ctx.moveTo(0, 0);
-      const start = rot - Math.PI;
+      const start = spin - Math.PI;
       ctx.arc(0, 0, maxLen, start, start + Math.PI * 2 * reveal);
       ctx.closePath();
       ctx.clip();
-      ctx.rotate(0);
-      ctx.drawImage(target, -W / 2, -H / 2, W, H);
+      ctx.drawImage(target, -g.width / 2, -g.height / 2, g.width, g.height);
       ctx.restore();
     }
-    // 十字の線
-    ctx.translate(cx, cy);
-    ctx.rotate(rot);
-    ctx.globalAlpha = p("opacity");
+    ctx.save();
+    ctx.rotate(spin);
     ctx.strokeStyle = layer.props.color || "#ffffff";
     ctx.lineWidth = p("lineWidth") || 3;
     ctx.shadowColor = layer.props.color || "#ffffff";
@@ -290,45 +236,61 @@ const drawers = {
     for (let a = 0; a < 4; a++) {
       ctx.save();
       ctx.rotate((a * Math.PI) / 2);
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(len, 0);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(len, 0); ctx.stroke();
       ctx.restore();
     }
     ctx.restore();
   },
 
-  // ブランコ(振り子運動する吊り素材)
+  // ブランコ: ピボットは原点。振り子の揺れは素材固有。
   swing(ctx, layer, time, g) {
     const p = (k) => evalProp(layer, k, time);
-    const pivotX = p("x"), pivotY = p("y");
     const len = p("length");
-    const amp = p("amplitude"); // 度
-    const prog = layerProgress(layer, time);
+    const amp = p("amplitude");
+    const prog = localProgress(layer, time);
     const decay = Math.exp(-prog * (layer.props.damping || 1.5));
     const angle = (amp * decay * Math.sin(prog * Math.PI * 2 * (layer.props.cycles || 3))) * Math.PI / 180;
     const w = p("w"), h = p("h");
     ctx.save();
-    ctx.globalAlpha = p("opacity");
-    ctx.translate(pivotX, pivotY);
     ctx.rotate(angle);
-    // 吊りロープ
     ctx.strokeStyle = layer.props.ropeColor || "#8a7a5c";
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(-w / 2 + 6, 0); ctx.lineTo(-w / 2 + 6, len);
     ctx.moveTo(w / 2 - 6, 0); ctx.lineTo(w / 2 - 6, len);
     ctx.stroke();
-    // 座面/板
     roundRectPath(ctx, -w / 2, len, w, h, 6);
     ctx.fillStyle = layer.props.color || "#b5651d"; ctx.fill();
-    // ピボット点
     ctx.beginPath(); ctx.arc(0, 0, 4, 0, Math.PI * 2);
     ctx.fillStyle = "#555"; ctx.fill();
     ctx.restore();
   },
 };
+
+// 合成モード名 → canvas globalCompositeOperation
+const BLEND_MAP = {
+  normal: "source-over", add: "lighter", screen: "screen",
+  multiply: "multiply", overlay: "overlay", lighten: "lighten", darken: "darken",
+};
+
+// レイヤー1枚を常設ステータスを適用して描画
+function drawLayer(ctx, layer, time, g) {
+  const fn = drawers[layer.type];
+  if (!fn) return;
+  const st = evalStatus(layer, time);
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, Math.max(0, st.opacity));
+  ctx.globalCompositeOperation = BLEND_MAP[layer.blend] || "source-over";
+  // 画面中心を原点に + ステータスの X/Y で移動
+  ctx.translate(g.width / 2 + st.x, g.height / 2 + st.y);
+  ctx.rotate(st.angle);
+  // 拡大率 + 縦横比 + 左右反転
+  const sx = st.scale * st.aspect * (st.flipH ? -1 : 1);
+  const sy = st.scale;
+  ctx.scale(sx, sy);
+  fn(ctx, layer, time, g);
+  ctx.restore();
+}
 
 // プロジェクト全体を time(秒)でキャンバスに描画
 export function renderFrame(ctx, project, time, resources) {
@@ -337,17 +299,17 @@ export function renderFrame(ctx, project, time, resources) {
     height: project.height,
     images: (resources && resources.images) || {},
   };
-  // 背景
   ctx.clearRect(0, 0, project.width, project.height);
   ctx.fillStyle = project.bg || "#0d1117";
   ctx.fillRect(0, 0, project.width, project.height);
 
-  for (const layer of project.layers) {
-    if (layer.hidden) continue;
-    if (time < layer.start || time > layer.end) continue;
-    const fn = drawers[layer.type];
-    if (fn) fn(ctx, layer, time, g);
-  }
+  // row(レイヤー層) 昇順 → z(ステータス) で安定ソート。小さいほど奥。
+  const visible = project.layers
+    .filter((l) => !l.hidden && time >= l.start && time <= l.end)
+    .map((l, i) => ({ l, i, z: evalStatus(l, time).z, row: l.row || 0 }))
+    .sort((a, b) => (a.row - b.row) || (a.z - b.z) || (a.i - b.i));
+
+  for (const { l } of visible) drawLayer(ctx, l, time, g);
 }
 
 export { drawers };
