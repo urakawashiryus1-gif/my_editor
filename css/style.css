@@ -368,3 +368,15 @@ input[type="range"].val-slider::-moz-range-thumb {
 .kv-point { border-top: 1px dashed var(--border); padding-top: 5px; margin-top: 5px; }
 .kv-point:first-child { border-top: none; padding-top: 0; margin-top: 0; }
 .kv-t.near { color: var(--accent); font-weight: 700; }
+
+/* ===== 中間点: ライブ位置表示 / 操作 ===== */
+.mp-live {
+  font-size: 11px; color: var(--accent); background: #0e1420;
+  border: 1px solid var(--border); border-radius: 6px;
+  padding: 5px 8px; margin-bottom: 7px; font-variant-numeric: tabular-nums;
+}
+.mp-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+
+/* 右クリックメニューの削除項目 */
+.ctx-item.ctx-del { color: var(--danger); }
+.ctx-item.ctx-del:hover { background: var(--danger); color: #fff; }

@@ -3,7 +3,7 @@ import { renderFrame } from "./renderer.js";
 import { PRESETS, CATEGORIES, getPreset } from "./presets.js";
 import { renderInspector } from "./inspector.js";
 import { renderTimeline, updatePlayhead } from "./timeline.js";
-import { addMidpoint } from "./status.js";
+import { addMidpoint, removeMidpoint } from "./status.js";
 import { GIFEncoder } from "./gif-encoder.js";
 import { ZipBuilder } from "./zip.js";
 
@@ -26,6 +26,7 @@ function init() {
   wireTop();
   wireTransport();
   wireKeyboard();
+  wireAutoSelect();
   // 初期プリセットを1つ置いておく
   addPreset("rotate-frame-text");
   refresh();
@@ -126,8 +127,15 @@ function timelineCtx() {
       const l = project.layers.find((x) => x.id === id);
       if (!l) return;
       const idx = addMidpoint(l, local);
-      if (idx < 0) { toast("その位置には既に中間点があります"); return; }
+      if (idx < 0) { toast(`その位置(${Math.round(local * 100)}%)には既に中間点があります`); return; }
       toast("中間点を追加しました");
+      refresh();
+    },
+    onDeletePoint: (id, index) => {
+      const l = project.layers.find((x) => x.id === id);
+      if (!l || l.midpoints.length <= 1) return;
+      removeMidpoint(l, index);
+      toast("中間点を削除しました");
       refresh();
     },
     onSeek: (sec) => {
@@ -206,6 +214,22 @@ function drawStage() {
   $("timeLabel").innerHTML =
     `${state.time.toFixed(2)}<span class="sep">/</span>${project.duration.toFixed(2)}s`;
   updatePlayhead($("tlBody"), project, state.time);
+  updateLiveReadout();
+}
+
+// 右パネルの「現在位置」ライブ表示を、再描画せず文字だけ更新する
+function updateLiveReadout() {
+  const live = document.getElementById("mpLive");
+  if (!live) return;
+  const l = selectedLayer();
+  if (!l) return;
+  const inRange = state.time >= l.start && state.time <= l.end;
+  const dur = Math.max(1e-6, l.end - l.start);
+  const local = Math.min(1, Math.max(0, (state.time - l.start) / dur));
+  const sec = state.time - l.start;
+  live.textContent = inRange
+    ? `再生位置 ${state.time.toFixed(2)}s ／ アイテム内 ${sec.toFixed(2)}s（${Math.round(local * 100)}%）`
+    : `再生位置 ${state.time.toFixed(2)}s（このアイテムの範囲外）`;
 }
 
 let lastTs = 0;
@@ -240,6 +264,17 @@ function typingInField() {
   if (!a) return false;
   const tag = a.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || a.isContentEditable;
+}
+
+// 数値/テキスト入力にフォーカスした瞬間、中身を全選択する(334→0 などを打ちやすく)
+function wireAutoSelect() {
+  document.addEventListener("focusin", (e) => {
+    const t = e.target;
+    if (t && t.tagName === "INPUT" && (t.type === "number" || t.type === "text")) {
+      // 直後に select(click で選択が解除されないよう次フレーム)
+      setTimeout(() => { try { t.select(); } catch (_) {} }, 0);
+    }
+  });
 }
 
 // ---- キーボードショートカット ----
