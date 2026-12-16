@@ -3,7 +3,7 @@ import { renderFrame } from "./renderer.js";
 import { PRESETS, CATEGORIES, getPreset } from "./presets.js";
 import { renderInspector } from "./inspector.js";
 import { renderTimeline, updatePlayhead } from "./timeline.js";
-import { evalPoints } from "./status.js";
+import { addMidpoint } from "./status.js";
 import { GIFEncoder } from "./gif-encoder.js";
 import { ZipBuilder } from "./zip.js";
 
@@ -25,6 +25,7 @@ function init() {
   buildLibrary();
   wireTop();
   wireTransport();
+  wireKeyboard();
   // 初期プリセットを1つ置いておく
   addPreset("rotate-frame-text");
   refresh();
@@ -121,16 +122,20 @@ function timelineCtx() {
       const l = project.layers.find((x) => x.id === id);
       if (l) { l.hidden = !l.hidden; refresh(); }
     },
-    onAddPoint: (id, key, local) => {
+    onAddPoint: (id, local) => {
       const l = project.layers.find((x) => x.id === id);
       if (!l) return;
-      if (!l.status[key]) l.status[key] = [{ t: 0, v: 0, interp: "linear" }];
-      const pts = l.status[key];
-      const v = evalPoints(pts, local);
-      pts.push({ t: Math.round(local * 1000) / 1000, v, interp: "linear" });
-      pts.sort((a, b) => a.t - b.t);
+      const idx = addMidpoint(l, local);
+      if (idx < 0) { toast("その位置には既に中間点があります"); return; }
       toast("中間点を追加しました");
       refresh();
+    },
+    onSeek: (sec) => {
+      state.playing = false;
+      updatePlayButton();
+      seekTo(sec);
+      // 再生位置が変わったら右パネルの現在値表示も更新
+      drawInspectorAndStage();
     },
   };
 }
@@ -147,12 +152,9 @@ function drawInspectorAndStage() {
     preset: layer ? presetContextFor(layer) : null,
     project, state,
     onChange: () => { drawStage(); updateBarsLight(); },
-    onDelete: (id) => {
-      project.layers = project.layers.filter((l) => l.id !== id);
-      state.activePresetParams = state.activePresetParams.filter((p) => p.layer !== id);
-      if (state.selectedId === id) state.selectedId = project.layers[0]?.id || null;
-      refresh();
-    },
+    onRebuild: () => refresh(),   // 中間点の増減など、パネルの行数が変わる操作で全再構築
+    toast: (m) => toast(m),
+    onDelete: (id) => deleteLayer(id),
     onDuplicate: (id) => duplicateLayer(id),
     requestImage: (cb) => requestImage(cb),
   });
@@ -213,12 +215,74 @@ function loop(ts) {
     const dt = (ts - lastTs) / 1000;
     lastTs = ts;
     state.time += dt;
-    if (state.time >= project.duration) state.time = 0;
+    // 最後まで到達したら末尾で停止(ループしない)
+    if (state.time >= project.duration) {
+      state.time = project.duration;
+      state.playing = false;
+      updatePlayButton();
+    }
     drawStage();
   } else {
     lastTs = 0;
   }
   requestAnimationFrame(loop);
+}
+
+// 再生ヘッドを秒で設定(範囲clamp + 再描画)
+function seekTo(sec) {
+  state.time = Math.min(project.duration, Math.max(0, sec));
+  drawStage();
+}
+
+// 入力欄にフォーカスがある間はショートカットを無効化する
+function typingInField() {
+  const a = document.activeElement;
+  if (!a) return false;
+  const tag = a.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || a.isContentEditable;
+}
+
+// ---- キーボードショートカット ----
+function wireKeyboard() {
+  document.addEventListener("keydown", (e) => {
+    if (typingInField()) return;
+    const frame = 1 / project.fps;
+    switch (e.key) {
+      case " ": // スペース: 再生/停止
+        e.preventDefault();
+        // 末尾で止まっているなら先頭から再生
+        if (!state.playing && state.time >= project.duration - 1e-6) state.time = 0;
+        state.playing = !state.playing;
+        updatePlayButton();
+        break;
+      case "ArrowRight": // 1フレーム進む(長押しで連続=キーリピート)
+        e.preventDefault();
+        state.playing = false; updatePlayButton();
+        seekTo(state.time + frame);
+        break;
+      case "ArrowLeft": // 1フレーム戻る
+        e.preventDefault();
+        state.playing = false; updatePlayButton();
+        seekTo(state.time - frame);
+        break;
+      case "Delete":
+      case "Backspace": // 選択中アイテムを削除
+        if (state.selectedId) {
+          e.preventDefault();
+          deleteLayer(state.selectedId);
+        }
+        break;
+    }
+  });
+}
+
+// レイヤー削除(キーボード/ボタン共通)
+function deleteLayer(id) {
+  project.layers = project.layers.filter((l) => l.id !== id);
+  state.activePresetParams = state.activePresetParams.filter((p) => p.layer !== id);
+  if (state.selectedId === id) state.selectedId = project.layers[0]?.id || null;
+  toast("アイテムを削除しました");
+  refresh();
 }
 
 // ---- トップバー配線 ----

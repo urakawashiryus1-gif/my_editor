@@ -1,31 +1,21 @@
-// status.js — YMM4風の常設ステータスと中間点システム。
+// status.js — YMM4風の常設ステータスと「アイテム共通の中間点」システム。
 //
-// データモデル(新):
+// 設計(YMM4準拠):
+//   - 中間点はアイテムに対して1セット(midpoints)。先頭=0, 末尾=1 を含む昇順の時刻列。
+//   - 各常設ステータスは midpoints と同じ長さの values を持ち、各点での値を保持。
+//   - 補間方法(interp)はステータスごとに区間ごとに持つ(=YMM4標準の「い」)。
+//     interps[i] は「点 i-1 → 点 i」の区間の補間方法(i>=1)。interps[0] は未使用。
+//
 //   layer = {
-//     id, name, kind,            // kind: "shape"|"image"|"text"|"preset" 等(中身の種別)
-//     type,                      // 旧: drawer の種類(rect/text/image/metalPlate/...)
-//     start(sec), end(sec),      // タイムライン上の配置と尺
-//     row,                       // レイヤー(何層目か) = 重なり順。小さいほど奥。
-//     color,                     // タイムラインのバー色(スクリーン上の色ではない)
-//     note,                      // 備考
-//     locked, hidden,            // ロック / 非表示
-//     status: {                  // 常設ステータス。各値は "中間点列"。
-//       x:    [{t, v, interp}], // t は 0..1(レイヤー内ローカル時間), v は値, interp は補間方法
-//       y:    [...], z: [...],
-//       opacity: [...],          // 0..100 (%)
-//       scale:   [...],          // 拡大率 % (100=等倍)
-//       aspect:  [...],          // 縦横比補正 % (100=無補正。>100 で横伸び)
-//       angle:   [...],          // 回転角(度)
+//     ...
+//     midpoints: [0, 0.4, 1],              // アイテム共通。常に [0,...,1]。
+//     status: {
+//       x:     { values:[v0,v1,v2], interps:[null,"accel","instant"] },
+//       y:     { values:[...],      interps:[...] },
+//       z, opacity, scale, aspect, angle: 同様
 //     },
-//     fadeIn, fadeOut,           // 秒数(中間点なし)
-//     flipH,                     // 左右反転
-//     props: { ... },            // 素材固有プロパティ(焦げ/光沢等)
-//     tracks: [ ... ],           // 素材固有プロパティのキーフレーム(従来方式)
-//     effects: [ ... ],          // 映像エフェクト(第2弾)。今は空配列。
+//     fadeIn, fadeOut, flipH, blend,
 //   }
-//
-// 補間方法(interp)。区間[a,b]の進捗p(0..1)を整形して返す。
-//   線形/加速/減速/加減速/瞬間/バウンド/弾性
 
 export const INTERPOLATIONS = {
   linear:   { label: "直線移動",   fn: (p) => p },
@@ -52,32 +42,91 @@ function elasticOut(t) {
   return Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * c4) + 1;
 }
 
-// 常設ステータスの初期値(中間点1つ=一定値)
+export const STATUS_KEYS = ["x", "y", "z", "opacity", "scale", "aspect", "angle"];
+
+// 1ステータス分の初期化(値一定、アニメ無効)
+// enabled=false のとき、そのステータスは常に values[0] の一定値(中間点を無視)。
+// enabled=true で初めて midpoints に沿った段階変化が有効になる(=その行だけ中間点表示)。
+function oneStatus(v) { return { values: [v], interps: [null], enabled: false }; }
+
+const STATUS_BASE = { x: 0, y: 0, z: 0, opacity: 100, scale: 100, aspect: 100, angle: 0 };
+
+// 常設ステータスの初期値。midpoints は呼び出し側で [0] を持つ。
 export function defaultStatus(x, y) {
-  const one = (v) => [{ t: 0, v, interp: "linear" }];
   return {
-    x: one(x), y: one(y), z: one(0),
-    opacity: one(100), scale: one(100), aspect: one(100), angle: one(0),
+    x: oneStatus(x), y: oneStatus(y), z: oneStatus(0),
+    opacity: oneStatus(100), scale: oneStatus(100),
+    aspect: oneStatus(100), angle: oneStatus(0),
   };
 }
 
-// 中間点列 points を、レイヤーローカル進捗 local(0..1) で評価
-export function evalPoints(points, local) {
-  if (!points || points.length === 0) return 0;
-  if (points.length === 1) return points[0].v;
-  const pts = points; // t昇順である前提(編集時にソート)
-  if (local <= pts[0].t) return pts[0].v;
-  if (local >= pts[pts.length - 1].t) return pts[pts.length - 1].v;
-  for (let i = 0; i < pts.length - 1; i++) {
-    const a = pts[i], b = pts[i + 1];
-    if (local >= a.t && local <= b.t) {
-      const span = Math.max(1e-6, b.t - a.t);
-      const raw = (local - a.t) / span;
-      const fn = (INTERPOLATIONS[b.interp] || INTERPOLATIONS.linear).fn;
-      return a.v + (b.v - a.v) * fn(raw);
+// レイヤーに midpoints/status が無い/壊れている場合に補う(旧データ互換も兼ねる)
+export function ensureStatus(layer) {
+  if (!layer.midpoints || !Array.isArray(layer.midpoints) || layer.midpoints.length === 0) {
+    layer.midpoints = [0];
+  }
+  if (!layer.status) layer.status = defaultStatus(0, 0);
+  const n = layer.midpoints.length;
+  for (const key of STATUS_KEYS) {
+    let st = layer.status[key];
+    if (!st || !Array.isArray(st.values)) st = layer.status[key] = oneStatus(STATUS_BASE[key]);
+    if (typeof st.enabled !== "boolean") {
+      // 旧データ: 複数値を持っていればアニメ有効とみなす
+      st.enabled = Array.isArray(st.values) && st.values.length > 1;
+    }
+    // values を midpoints 長に合わせる(不足は直近値で埋め、超過は切り詰め)
+    while (st.values.length < n) st.values.push(st.values[st.values.length - 1] ?? STATUS_BASE[key]);
+    st.values.length = n;
+    if (!Array.isArray(st.interps)) st.interps = [];
+    while (st.interps.length < n) st.interps.push(st.interps.length === 0 ? null : "linear");
+    st.interps.length = n;
+    st.interps[0] = null;
+  }
+  return layer;
+}
+
+// midpoints と1ステータス(values/interps)から、ローカル進捗 local の値を評価
+export function evalStatusValue(midpoints, st, local) {
+  const vals = st.values;
+  // アニメ無効 or 中間点1つ → 常に単一値
+  if (!st.enabled || !midpoints || midpoints.length <= 1) return vals[0];
+  const mp = midpoints;
+  if (local <= mp[0]) return vals[0];
+  if (local >= mp[mp.length - 1]) return vals[vals.length - 1];
+  for (let i = 0; i < mp.length - 1; i++) {
+    const a = mp[i], b = mp[i + 1];
+    if (local >= a && local <= b) {
+      const span = Math.max(1e-6, b - a);
+      const raw = (local - a) / span;
+      const interp = st.interps[i + 1] || "linear"; // 区間 i→i+1 の補間
+      const fn = (INTERPOLATIONS[interp] || INTERPOLATIONS.linear).fn;
+      return vals[i] + (vals[i + 1] - vals[i]) * fn(raw);
     }
   }
-  return pts[pts.length - 1].v;
+  return vals[vals.length - 1];
+}
+
+// あるステータスのアニメを有効化し、現在位置 local に中間点を確保する。
+// (イ方式: 中間点はアイテム共通。既存の点があればそれを使い、無ければ全ステータスに追加。)
+// 戻り値: 有効化した時点で中間点が2つ以上になったら true。
+export function enableStatusAnimation(layer, key, local) {
+  ensureStatus(layer);
+  const st = layer.status[key];
+  st.enabled = true;
+  // 現在位置に中間点が無ければ共通中間点として追加
+  const exists = layer.midpoints.some((m) => Math.abs(m - local) < 1e-4);
+  if (!exists) addMidpoint(layer, local);
+  // それでも中間点が1つ(例: local が端)なら、反対端にもう1点用意して段階変化できるようにする
+  if (layer.midpoints.length === 1) {
+    addMidpoint(layer, local < 0.5 ? 1 : 0);
+  }
+  return layer.midpoints.length >= 2;
+}
+
+// ステータスのアニメを無効化(単一値に戻す)。値は先頭中間点の値を採用。
+export function disableStatusAnimation(layer, key) {
+  ensureStatus(layer);
+  layer.status[key].enabled = false;
 }
 
 // レイヤーのローカル進捗(0..1)
@@ -88,35 +137,77 @@ export function localProgress(layer, time) {
 
 // 常設ステータスを time(グローバル秒)で評価してまとめて返す
 export function evalStatus(layer, time) {
-  const s = layer.status || defaultStatus(0, 0);
+  ensureStatus(layer);
+  const mp = layer.midpoints;
   const local = localProgress(layer, time);
-  const get = (name, def) => (s[name] ? evalPoints(s[name], local) : def);
+  const get = (name) => evalStatusValue(mp, layer.status[name], local);
 
-  // フェードによる不透明度の追加減衰(秒数指定)
+  // フェード(秒数指定)
   let fade = 1;
-  const inSec = layer.fadeIn || 0;
-  const outSec = layer.fadeOut || 0;
-  const t = time - layer.start;
-  const dur = layer.end - layer.start;
+  const inSec = layer.fadeIn || 0, outSec = layer.fadeOut || 0;
+  const t = time - layer.start, dur = layer.end - layer.start;
   if (inSec > 0 && t < inSec) fade *= Math.max(0, t / inSec);
   if (outSec > 0 && t > dur - outSec) fade *= Math.max(0, (dur - t) / outSec);
 
   return {
-    x: get("x", 0),
-    y: get("y", 0),
-    z: get("z", 0),
-    opacity: (get("opacity", 100) / 100) * fade,
-    scale: get("scale", 100) / 100,
-    aspect: get("aspect", 100) / 100,
-    angle: (get("angle", 0) * Math.PI) / 180,
+    x: get("x"), y: get("y"), z: get("z"),
+    opacity: (get("opacity") / 100) * fade,
+    scale: get("scale") / 100,
+    aspect: get("aspect") / 100,
+    angle: (get("angle") * Math.PI) / 180,
     flipH: !!layer.flipH,
   };
 }
 
-// 中間点を追加(local 時刻に、その時点の補間値を初期値として挿入)
-export function addPoint(points, local, interp = "linear") {
-  const v = evalPoints(points, local);
-  points.push({ t: Math.min(1, Math.max(0, local)), v, interp });
-  points.sort((a, b) => a.t - b.t);
-  return points;
+// 中間点を local(0..1) に1つ追加。全ステータスの values/interps にも一斉に点を挿入する。
+// 挿入点の値は、その時点の補間値(現在の見た目)を初期値にする。
+export function addMidpoint(layer, local) {
+  ensureStatus(layer);
+  local = Math.min(1, Math.max(0, local));
+  const mp = layer.midpoints;
+  // 既存の点に非常に近ければ追加しない
+  if (mp.some((m) => Math.abs(m - local) < 1e-4)) return -1;
+
+  // 挿入位置(ソート済みを保つ)
+  let idx = mp.findIndex((m) => m > local);
+  if (idx === -1) idx = mp.length;
+
+  // 各ステータスの現在値(挿入前の補間値)を先に計算
+  const insertValues = {};
+  for (const key of STATUS_KEYS) {
+    insertValues[key] = evalStatusValue(mp, layer.status[key], local);
+  }
+
+  mp.splice(idx, 0, local);
+  for (const key of STATUS_KEYS) {
+    const st = layer.status[key];
+    st.values.splice(idx, 0, insertValues[key]);
+    // 新しい区間の補間方法: 右隣(あれば)の補間を引き継ぐ、無ければ linear
+    const inheritedInterp = st.interps[idx] || "linear";
+    st.interps.splice(idx, 0, idx === 0 ? null : inheritedInterp);
+    // 先頭が入れ替わった場合、interps[0] は null に、元先頭区間は linear 相当に整える
+    if (idx === 0) st.interps[1] = st.interps[1] || "linear";
+  }
+  return idx;
+}
+
+// 中間点 index を削除(先頭/末尾も含め削除可だが、最低1点は残す)
+export function removeMidpoint(layer, index) {
+  ensureStatus(layer);
+  if (layer.midpoints.length <= 1) return;
+  layer.midpoints.splice(index, 1);
+  for (const key of STATUS_KEYS) {
+    layer.status[key].values.splice(index, 1);
+    layer.status[key].interps.splice(index, 1);
+  }
+  // interps[0] は常に null
+  for (const key of STATUS_KEYS) if (layer.status[key].interps.length) layer.status[key].interps[0] = null;
+}
+
+// 中間点の時刻を移動(先頭0/末尾1は固定しない=自由移動。ソートは呼び出し側で保証)
+export function moveMidpoint(layer, index, newLocal) {
+  const mp = layer.midpoints;
+  const lo = index > 0 ? mp[index - 1] + 1e-3 : 0;
+  const hi = index < mp.length - 1 ? mp[index + 1] - 1e-3 : 1;
+  mp[index] = Math.min(hi, Math.max(lo, newLocal));
 }

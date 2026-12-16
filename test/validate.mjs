@@ -5,56 +5,85 @@ import { ZipBuilder } from "../js/zip.js";
 import { applyEasing, lerp, EASING_NAMES } from "../js/easing.js";
 import { evalProp, layerProgress } from "../js/renderer.js";
 import { PRESETS, getPreset, CATEGORIES } from "../js/presets.js";
-import { evalPoints, evalStatus, defaultStatus, INTERP_KEYS, INTERPOLATIONS, addPoint } from "../js/status.js";
+import { evalStatus, evalStatusValue, defaultStatus, ensureStatus, addMidpoint, removeMidpoint,
+  enableStatusAnimation, disableStatusAnimation,
+  INTERP_KEYS, INTERPOLATIONS, STATUS_KEYS } from "../js/status.js";
 import { writeFileSync } from "node:fs";
 
 let fail = 0;
 const ok = (c, m) => { if (c) console.log("  ✓", m); else { console.log("  ✗", m); fail++; } };
 
-// ---- 常設ステータス / 中間点 ----
-console.log("status (中間点):");
-const pts = [{ t: 0, v: -30, interp: "linear" }, { t: 0.5, v: 60, interp: "linear" }, { t: 1, v: 30, interp: "linear" }];
-ok(evalPoints(pts, 0) === -30, "t=0 -> -30");
-ok(evalPoints(pts, 0.5) === 60, "t=0.5 -> 60(中間点)");
-ok(evalPoints(pts, 1) === 30, "t=1 -> 30");
-ok(Math.abs(evalPoints(pts, 0.25) - 15) < 0.01, "t=0.25 -> 15(線形補間)");
-ok(Math.abs(evalPoints(pts, 0.75) - 45) < 0.01, "t=0.75 -> 45");
-// 瞬間移動
-const inst = [{ t: 0, v: 0, interp: "linear" }, { t: 1, v: 100, interp: "instant" }];
-ok(evalPoints(inst, 0.99) === 0, "瞬間移動: 直前は0");
-ok(evalPoints(inst, 1) === 100, "瞬間移動: 到達で100");
+// ---- 共通中間点 + ステータス別の値/補間(enabled考慮) ----
+console.log("status (共通中間点):");
+const midpoints = [0, 0.5, 1];
+const stX = { values: [-30, 60, 30], interps: [null, "linear", "linear"], enabled: true };
+ok(evalStatusValue(midpoints, stX, 0) === -30, "t=0 -> -30");
+ok(evalStatusValue(midpoints, stX, 0.5) === 60, "t=0.5 -> 60(中間点)");
+ok(evalStatusValue(midpoints, stX, 1) === 30, "t=1 -> 30");
+ok(Math.abs(evalStatusValue(midpoints, stX, 0.25) - 15) < 0.01, "t=0.25 -> 15(線形)");
+ok(Math.abs(evalStatusValue(midpoints, stX, 0.75) - 45) < 0.01, "t=0.75 -> 45");
+// enabled=false は中間点を無視して一定値(values[0])
+const stOff = { values: [-30, 60, 30], interps: [null, "linear", "linear"], enabled: false };
+ok(evalStatusValue(midpoints, stOff, 0.5) === -30, "enabled=false は常にvalues[0](一定)");
+// 瞬間移動(区間ごとの補間)
+const stInst = { values: [0, 100], interps: [null, "instant"], enabled: true };
+ok(evalStatusValue([0, 1], stInst, 0.99) === 0, "瞬間移動: 直前は0");
+ok(evalStatusValue([0, 1], stInst, 1) === 100, "瞬間移動: 到達で100");
 ok(INTERP_KEYS.length >= 7, `補間方法 ${INTERP_KEYS.length} 種(>=7)`);
 ok(!!INTERPOLATIONS.linear && !!INTERPOLATIONS.bounce && !!INTERPOLATIONS.elastic, "直線/バウンド/弾性 を含む");
-// addPoint は現在値を初期値に挿入
-const ap = [{ t: 0, v: 0, interp: "linear" }, { t: 1, v: 100, interp: "linear" }];
-addPoint(ap, 0.5);
-ok(ap.length === 3 && Math.abs(ap.find(p => p.t === 0.5).v - 50) < 0.01, "addPoint: 中間値50で挿入");
 
-// ---- evalStatus(常設ステータスの統合評価) ----
+// addMidpoint: 全ステータスに一斉挿入、現在値を初期値にする
+console.log("status.addMidpoint:");
+const mk = (a, b) => ({ values: [a, b], interps: [null, "linear"], enabled: true });
+const Lm = { start: 0, end: 2, midpoints: [0, 1],
+  status: { x: mk(0,100), y: mk(0,0), z: mk(0,0), opacity: mk(100,100),
+            scale: mk(100,100), aspect: mk(100,100), angle: mk(0,0) } };
+const idx = addMidpoint(Lm, 0.5);
+ok(idx === 1, "0.5は中央に挿入(index=1)");
+ok(Lm.midpoints.length === 3, "midpoints が3点に");
+ok(STATUS_KEYS.every((k) => Lm.status[k].values.length === 3), "全ステータスの values が3点に揃う");
+ok(Math.abs(Lm.status.x.values[1] - 50) < 0.01, "挿入点のX値は現在値50");
+ok(addMidpoint(Lm, 0.5) === -1, "同位置への再追加は拒否(-1)");
+removeMidpoint(Lm, 1);
+ok(Lm.midpoints.length === 2 && Lm.status.x.values.length === 2, "removeMidpoint で全ステータス削除");
+
+// enable/disable: ◆で有効化すると中間点が2点以上になり段階変化可能に
+console.log("status.enable/disable:");
+const Le = ensureStatus({ start: 0, end: 2, midpoints: [0], status: defaultStatus(0, 0) });
+ok(Le.status.x.enabled === false, "初期はアニメ無効");
+enableStatusAnimation(Le, "x", 0); // local=0(端)→反対端にも点を用意
+ok(Le.status.x.enabled === true, "有効化でenabled=true");
+ok(Le.midpoints.length >= 2, "端で有効化しても2点以上確保");
+disableStatusAnimation(Le, "x");
+ok(Le.status.x.enabled === false, "無効化でenabled=false");
+
+// ---- evalStatus(統合評価) ----
 console.log("status.evalStatus:");
-const L = {
-  start: 0, end: 2, flipH: false,
+const L = ensureStatus({
+  start: 0, end: 2, flipH: false, fadeIn: 0, fadeOut: 0,
+  midpoints: [0, 1],
   status: Object.assign(defaultStatus(0, 0), {
-    x: [{ t: 0, v: 0, interp: "linear" }, { t: 1, v: 200, interp: "linear" }],
-    opacity: [{ t: 0, v: 0, interp: "linear" }, { t: 1, v: 100, interp: "linear" }],
-    angle: [{ t: 0, v: 0, interp: "linear" }, { t: 1, v: 180, interp: "linear" }],
+    x: { values: [0, 200], interps: [null, "linear"], enabled: true },
+    opacity: { values: [0, 100], interps: [null, "linear"], enabled: true },
+    angle: { values: [0, 180], interps: [null, "linear"], enabled: true },
   }),
-  fadeIn: 0, fadeOut: 0,
-};
+});
 const mid = evalStatus(L, 1); // ローカル0.5
 ok(Math.abs(mid.x - 100) < 1, "x中間 ~100");
 ok(Math.abs(mid.opacity - 0.5) < 0.02, "opacity中間 ~0.5");
 ok(Math.abs(mid.angle - Math.PI / 2) < 0.02, "angle中間 ~90度(ラジアン)");
 // フェードイン
-const LF = { start: 0, end: 2, status: defaultStatus(0, 0), fadeIn: 1, fadeOut: 0 };
+const LF = ensureStatus({ start: 0, end: 2, midpoints: [0], status: defaultStatus(0, 0), fadeIn: 1, fadeOut: 0 });
 ok(evalStatus(LF, 0).opacity === 0, "フェードイン開始は不透明度0");
 ok(Math.abs(evalStatus(LF, 0.5).opacity - 0.5) < 0.02, "フェードイン途中 ~0.5");
 ok(Math.abs(evalStatus(LF, 1).opacity - 1) < 0.02, "フェードイン完了 ~1");
-// プリセットが常設ステータスを持つこと
+// プリセットが共通中間点+ステータスを持つこと
 for (const p of PRESETS) {
   const built = p.build();
-  const allHaveStatus = built.layers.every((l) => l.status && Array.isArray(l.status.x));
-  ok(allHaveStatus, `status付きレイヤー: ${p.name}`);
+  const allOk = built.layers.every((l) =>
+    Array.isArray(l.midpoints) && l.status &&
+    STATUS_KEYS.every((k) => l.status[k] && l.status[k].values.length === l.midpoints.length));
+  ok(allOk, `共通中間点+整合: ${p.name}`);
 }
 
 // ---- easing ----

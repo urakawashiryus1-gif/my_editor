@@ -25,7 +25,6 @@ function strip(src) {
 const order = [
   "js/easing.js",
   "js/status.js",
-  "js/status-menu.js",
   "js/gif-encoder.js",
   "js/zip.js",
   "js/renderer.js",
