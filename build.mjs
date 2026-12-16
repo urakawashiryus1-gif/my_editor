@@ -24,6 +24,8 @@ function strip(src) {
 // 依存順に並べる（app.js は最後）
 const order = [
   "js/easing.js",
+  "js/status.js",
+  "js/status-menu.js",
   "js/gif-encoder.js",
   "js/zip.js",
   "js/renderer.js",
