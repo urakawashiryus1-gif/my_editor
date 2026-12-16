@@ -342,3 +342,29 @@ input[type="range"].scrubber::-moz-range-track { height: 6px; border-radius: 3px
 .kv-interp { flex: 1; min-width: 0; font-size: 11px; }
 
 .ctx-hint { padding: 5px 8px; font-size: 10px; color: var(--muted); border-top: 1px solid var(--border); margin-top: 4px; }
+
+/* ===== 数値+スライダー行 ===== */
+.slider-row { display: flex; align-items: center; gap: 7px; margin-top: 5px; }
+.slider-num { width: 66px; flex: 0 0 auto; }
+input[type="range"].val-slider {
+  -webkit-appearance: none; appearance: none;
+  flex: 1; min-width: 0; height: 4px; border-radius: 2px; padding: 0;
+  background: #2a3242; cursor: pointer;
+}
+input[type="range"].val-slider::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 13px; height: 13px; border-radius: 50%;
+  background: var(--accent); border: 2px solid #0b0e14; cursor: grab;
+}
+input[type="range"].val-slider::-moz-range-thumb {
+  width: 13px; height: 13px; border-radius: 50%;
+  background: var(--accent); border: 2px solid #0b0e14; cursor: grab;
+}
+
+/* ◆ボタン(アニメ有効化) */
+.mp-diamond { color: var(--accent); }
+
+/* 有効化済みステータスの中間点ブロック */
+.kv-point { border-top: 1px dashed var(--border); padding-top: 5px; margin-top: 5px; }
+.kv-point:first-child { border-top: none; padding-top: 0; margin-top: 0; }
+.kv-t.near { color: var(--accent); font-weight: 700; }

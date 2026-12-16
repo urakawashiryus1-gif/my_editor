@@ -44,10 +44,14 @@ function elasticOut(t) {
 
 export const STATUS_KEYS = ["x", "y", "z", "opacity", "scale", "aspect", "angle"];
 
-// 1ステータス分の初期化(値一定)
-function oneStatus(v) { return { values: [v], interps: [null] }; }
+// 1ステータス分の初期化(値一定、アニメ無効)
+// enabled=false のとき、そのステータスは常に values[0] の一定値(中間点を無視)。
+// enabled=true で初めて midpoints に沿った段階変化が有効になる(=その行だけ中間点表示)。
+function oneStatus(v) { return { values: [v], interps: [null], enabled: false }; }
 
-// 常設ステータスの初期値(中間点1つ=一定値)。midpoints は呼び出し側で [0] を持つ。
+const STATUS_BASE = { x: 0, y: 0, z: 0, opacity: 100, scale: 100, aspect: 100, angle: 0 };
+
+// 常設ステータスの初期値。midpoints は呼び出し側で [0] を持つ。
 export function defaultStatus(x, y) {
   return {
     x: oneStatus(x), y: oneStatus(y), z: oneStatus(0),
@@ -65,22 +69,28 @@ export function ensureStatus(layer) {
   const n = layer.midpoints.length;
   for (const key of STATUS_KEYS) {
     let st = layer.status[key];
-    if (!st || !Array.isArray(st.values)) st = layer.status[key] = oneStatus(key === "opacity" || key === "scale" || key === "aspect" ? 100 : 0);
-    // 長さを midpoints に合わせる(不足は直近値で埋め、超過は切り詰め)
-    while (st.values.length < n) st.values.push(st.values[st.values.length - 1] ?? 0);
+    if (!st || !Array.isArray(st.values)) st = layer.status[key] = oneStatus(STATUS_BASE[key]);
+    if (typeof st.enabled !== "boolean") {
+      // 旧データ: 複数値を持っていればアニメ有効とみなす
+      st.enabled = Array.isArray(st.values) && st.values.length > 1;
+    }
+    // values を midpoints 長に合わせる(不足は直近値で埋め、超過は切り詰め)
+    while (st.values.length < n) st.values.push(st.values[st.values.length - 1] ?? STATUS_BASE[key]);
     st.values.length = n;
     if (!Array.isArray(st.interps)) st.interps = [];
     while (st.interps.length < n) st.interps.push(st.interps.length === 0 ? null : "linear");
     st.interps.length = n;
+    st.interps[0] = null;
   }
   return layer;
 }
 
 // midpoints と1ステータス(values/interps)から、ローカル進捗 local の値を評価
 export function evalStatusValue(midpoints, st, local) {
-  const mp = midpoints, vals = st.values;
-  if (!mp || mp.length === 0) return 0;
-  if (mp.length === 1) return vals[0];
+  const vals = st.values;
+  // アニメ無効 or 中間点1つ → 常に単一値
+  if (!st.enabled || !midpoints || midpoints.length <= 1) return vals[0];
+  const mp = midpoints;
   if (local <= mp[0]) return vals[0];
   if (local >= mp[mp.length - 1]) return vals[vals.length - 1];
   for (let i = 0; i < mp.length - 1; i++) {
@@ -94,6 +104,29 @@ export function evalStatusValue(midpoints, st, local) {
     }
   }
   return vals[vals.length - 1];
+}
+
+// あるステータスのアニメを有効化し、現在位置 local に中間点を確保する。
+// (イ方式: 中間点はアイテム共通。既存の点があればそれを使い、無ければ全ステータスに追加。)
+// 戻り値: 有効化した時点で中間点が2つ以上になったら true。
+export function enableStatusAnimation(layer, key, local) {
+  ensureStatus(layer);
+  const st = layer.status[key];
+  st.enabled = true;
+  // 現在位置に中間点が無ければ共通中間点として追加
+  const exists = layer.midpoints.some((m) => Math.abs(m - local) < 1e-4);
+  if (!exists) addMidpoint(layer, local);
+  // それでも中間点が1つ(例: local が端)なら、反対端にもう1点用意して段階変化できるようにする
+  if (layer.midpoints.length === 1) {
+    addMidpoint(layer, local < 0.5 ? 1 : 0);
+  }
+  return layer.midpoints.length >= 2;
+}
+
+// ステータスのアニメを無効化(単一値に戻す)。値は先頭中間点の値を採用。
+export function disableStatusAnimation(layer, key) {
+  ensureStatus(layer);
+  layer.status[key].enabled = false;
 }
 
 // レイヤーのローカル進捗(0..1)

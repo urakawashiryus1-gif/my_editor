@@ -36,17 +36,19 @@ function compileStatus(authored) {
   // 2) 各ステータスを midpoints に合わせて評価(線形保持)
   const status = {};
   for (const key of STATUS_KEYS) {
-    const kf = (authored[key] && authored[key].length) ? sortKf(authored[key]) : [{ t: 0, v: STATUS_DEFAULT[key] }];
+    const authoredKf = authored[key] && authored[key].length ? authored[key] : null;
+    const kf = authoredKf ? sortKf(authoredKf) : [{ t: 0, v: STATUS_DEFAULT[key] }];
     const values = [];
     const interps = [];
     midpoints.forEach((t, i) => {
       values.push(sampleKf(kf, t));
       if (i === 0) { interps.push(null); return; }
-      // 区間[midpoints[i-1], t] の補間 = この時刻が一致するキーフレームの interp(無ければ linear)
       const exact = kf.find((k) => round3(k.t) === t);
       interps.push((exact && exact.interp) ? exact.interp : "linear");
     });
-    status[key] = { values, interps };
+    // このステータスが実際に動く(キーフレームが2点以上)なら enabled=true
+    const enabled = !!authoredKf && kf.length > 1;
+    status[key] = { values, interps, enabled };
   }
   return { midpoints, status };
 }

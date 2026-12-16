@@ -93,10 +93,14 @@ function elasticOut(t) {
 }
 const STATUS_KEYS = ["x", "y", "z", "opacity", "scale", "aspect", "angle"];
 
-// 1ステータス分の初期化(値一定)
-function oneStatus(v) { return { values: [v], interps: [null] }; }
+// 1ステータス分の初期化(値一定、アニメ無効)
+// enabled=false のとき、そのステータスは常に values[0] の一定値(中間点を無視)。
+// enabled=true で初めて midpoints に沿った段階変化が有効になる(=その行だけ中間点表示)。
+function oneStatus(v) { return { values: [v], interps: [null], enabled: false }; }
 
-// 常設ステータスの初期値(中間点1つ=一定値)。midpoints は呼び出し側で [0] を持つ。
+const STATUS_BASE = { x: 0, y: 0, z: 0, opacity: 100, scale: 100, aspect: 100, angle: 0 };
+
+// 常設ステータスの初期値。midpoints は呼び出し側で [0] を持つ。
 function defaultStatus(x, y) {
   return {
     x: oneStatus(x), y: oneStatus(y), z: oneStatus(0),
@@ -114,22 +118,28 @@ function ensureStatus(layer) {
   const n = layer.midpoints.length;
   for (const key of STATUS_KEYS) {
     let st = layer.status[key];
-    if (!st || !Array.isArray(st.values)) st = layer.status[key] = oneStatus(key === "opacity" || key === "scale" || key === "aspect" ? 100 : 0);
-    // 長さを midpoints に合わせる(不足は直近値で埋め、超過は切り詰め)
-    while (st.values.length < n) st.values.push(st.values[st.values.length - 1] ?? 0);
+    if (!st || !Array.isArray(st.values)) st = layer.status[key] = oneStatus(STATUS_BASE[key]);
+    if (typeof st.enabled !== "boolean") {
+      // 旧データ: 複数値を持っていればアニメ有効とみなす
+      st.enabled = Array.isArray(st.values) && st.values.length > 1;
+    }
+    // values を midpoints 長に合わせる(不足は直近値で埋め、超過は切り詰め)
+    while (st.values.length < n) st.values.push(st.values[st.values.length - 1] ?? STATUS_BASE[key]);
     st.values.length = n;
     if (!Array.isArray(st.interps)) st.interps = [];
     while (st.interps.length < n) st.interps.push(st.interps.length === 0 ? null : "linear");
     st.interps.length = n;
+    st.interps[0] = null;
   }
   return layer;
 }
 
 // midpoints と1ステータス(values/interps)から、ローカル進捗 local の値を評価
 function evalStatusValue(midpoints, st, local) {
-  const mp = midpoints, vals = st.values;
-  if (!mp || mp.length === 0) return 0;
-  if (mp.length === 1) return vals[0];
+  const vals = st.values;
+  // アニメ無効 or 中間点1つ → 常に単一値
+  if (!st.enabled || !midpoints || midpoints.length <= 1) return vals[0];
+  const mp = midpoints;
   if (local <= mp[0]) return vals[0];
   if (local >= mp[mp.length - 1]) return vals[vals.length - 1];
   for (let i = 0; i < mp.length - 1; i++) {
@@ -143,6 +153,29 @@ function evalStatusValue(midpoints, st, local) {
     }
   }
   return vals[vals.length - 1];
+}
+
+// あるステータスのアニメを有効化し、現在位置 local に中間点を確保する。
+// (イ方式: 中間点はアイテム共通。既存の点があればそれを使い、無ければ全ステータスに追加。)
+// 戻り値: 有効化した時点で中間点が2つ以上になったら true。
+function enableStatusAnimation(layer, key, local) {
+  ensureStatus(layer);
+  const st = layer.status[key];
+  st.enabled = true;
+  // 現在位置に中間点が無ければ共通中間点として追加
+  const exists = layer.midpoints.some((m) => Math.abs(m - local) < 1e-4);
+  if (!exists) addMidpoint(layer, local);
+  // それでも中間点が1つ(例: local が端)なら、反対端にもう1点用意して段階変化できるようにする
+  if (layer.midpoints.length === 1) {
+    addMidpoint(layer, local < 0.5 ? 1 : 0);
+  }
+  return layer.midpoints.length >= 2;
+}
+
+// ステータスのアニメを無効化(単一値に戻す)。値は先頭中間点の値を採用。
+function disableStatusAnimation(layer, key) {
+  ensureStatus(layer);
+  layer.status[key].enabled = false;
 }
 
 // レイヤーのローカル進捗(0..1)
@@ -1119,17 +1152,19 @@ function compileStatus(authored) {
   // 2) 各ステータスを midpoints に合わせて評価(線形保持)
   const status = {};
   for (const key of STATUS_KEYS) {
-    const kf = (authored[key] && authored[key].length) ? sortKf(authored[key]) : [{ t: 0, v: STATUS_DEFAULT[key] }];
+    const authoredKf = authored[key] && authored[key].length ? authored[key] : null;
+    const kf = authoredKf ? sortKf(authoredKf) : [{ t: 0, v: STATUS_DEFAULT[key] }];
     const values = [];
     const interps = [];
     midpoints.forEach((t, i) => {
       values.push(sampleKf(kf, t));
       if (i === 0) { interps.push(null); return; }
-      // 区間[midpoints[i-1], t] の補間 = この時刻が一致するキーフレームの interp(無ければ linear)
       const exact = kf.find((k) => round3(k.t) === t);
       interps.push((exact && exact.interp) ? exact.interp : "linear");
     });
-    status[key] = { values, interps };
+    // このステータスが実際に動く(キーフレームが2点以上)なら enabled=true
+    const enabled = !!authoredKf && kf.length > 1;
+    status[key] = { values, interps, enabled };
   }
   return { midpoints, status };
 }
@@ -1544,50 +1579,45 @@ function currentLocal(layer, ctx) {
   return Math.min(1, Math.max(0, (t - layer.start) / dur));
 }
 
-// ---- 中間点バー(共通) ----
-// 現在位置に中間点追加 / 各中間点の時刻編集・削除 / 編集対象点の選択
+// ---- 中間点の概況(アイテム共通) ----
 function renderMidpointBar(parent, layer, ctx) {
-  const local = currentLocal(layer, ctx);
   const info = el("div", { class: "mp-info" });
-  info.textContent = layer.midpoints.length <= 1
-    ? "中間点なし（開始→終了の1区間）。現在位置に点を追加すると段階変化できます。"
-    : `中間点 ${layer.midpoints.length} 個`;
+  const enabledCount = STATUS_KEYS.filter((k) => layer.status[k] && layer.status[k].enabled).length;
+  info.textContent = enabledCount === 0
+    ? "どのステータスもアニメ無効（一定値）。各行の「◆」で現在位置に中間点を打つと段階変化できます。"
+    : `中間点 ${layer.midpoints.length} 個 / アニメ有効 ${enabledCount} 項目`;
   parent.appendChild(info);
+}
 
-  const bar = el("div", { class: "mp-bar" });
-  layer.midpoints.forEach((t, i) => {
-    const chip = el("div", { class: "mp-chip" + (Math.abs(t - local) < 0.02 ? " near" : "") });
-    chip.textContent = `${Math.round(t * 100)}%`;
-    chip.title = `中間点 ${i + 1}`;
-    const delBtn = el("span", { class: "mp-chip-x" }); delBtn.textContent = "×";
-    delBtn.title = "この中間点を削除";
-    delBtn.onclick = (e) => {
-      e.stopPropagation();
-      if (layer.midpoints.length <= 1) return;
-      removeMidpoint(layer, i); ctx.onRebuild ? ctx.onRebuild() : ctx.onChange();
-    };
-    if (layer.midpoints.length > 1) chip.appendChild(delBtn);
-    bar.appendChild(chip);
-  });
-  parent.appendChild(bar);
+// 現在の再生位置 local を「クリック時点」で取り直すヘルパ(再生位置移動後のズレ防止)
+function liveLocal(layer, ctx) {
+  const t = ctx.state ? ctx.state.time : layer.start;
+  const dur = Math.max(1e-6, layer.end - layer.start);
+  return Math.min(1, Math.max(0, (t - layer.start) / dur));
+}
 
-  const add = el("button", { class: "btn btn-xs" });
-  add.textContent = `◆ 現在位置(${Math.round(local * 100)}%)に中間点を追加`;
-  add.onclick = () => {
-    const idx = addMidpoint(layer, local);
-    if (idx < 0) { ctx.toast && ctx.toast("その位置には既に中間点があります"); return; }
-    // 行の増減を即反映するためパネルを作り直す
-    ctx.onRebuild ? ctx.onRebuild() : ctx.onChange();
-  };
-  parent.appendChild(add);
+// スライダーの範囲(ステータス別)
+function sliderRange(def, project) {
+  const w = project ? project.width : 1920, h = project ? project.height : 1080;
+  switch (def.key) {
+    case "x": return { min: -w, max: w };
+    case "y": return { min: -h, max: h };
+    case "z": return { min: -1000, max: 1000 };
+    case "opacity": return { min: 0, max: 100 };
+    case "scale": return { min: 0, max: 400 };
+    case "aspect": return { min: 10, max: 400 };
+    case "angle": return { min: -360, max: 360 };
+    default: return { min: -1000, max: 1000 };
+  }
 }
 
 // ---- 常設ステータス1項目 ----
-// 中間点が1つ: 単一値の入力。
-// 中間点が複数: 各中間点ごとに [値 / その点までの補間] を縦に並べる(ステータス別補間=「い」)。
+// enabled=false: 単一値(数値+スライダー) + 「◆」ボタン(現在位置に中間点を打ってアニメ有効化)。
+// enabled=true : 各中間点ごとに [値(数値+スライダー) / 区間の補間] + 「無効化」ボタン。
 function renderStatusRow(parent, layer, def, local, ctx) {
   const st = layer.status[def.key];
   const mp = layer.midpoints;
+  const range = sliderRange(def, ctx.project);
   const box = el("div", { class: "status-item" });
 
   const head = el("div", { class: "status-head" });
@@ -1595,30 +1625,46 @@ function renderStatusRow(parent, layer, def, local, ctx) {
   title.textContent = def.label + (def.unit ? `（${def.unit}）` : "");
   head.appendChild(title);
 
-  if (mp.length === 1) {
-    // 単一値
-    const inp = el("input", { type: "number", step: def.step, class: "status-cur", value: round2(st.values[0]) });
-    inp.oninput = () => { const v = parseFloat(inp.value); if (!isNaN(v)) { st.values[0] = clampDef(v, def); ctx.onChange(); } };
-    head.appendChild(inp);
+  if (!st.enabled) {
+    // 単一値 + スライダー
+    const cur = el("span", { class: "status-readout" }); cur.textContent = round2(st.values[0]);
+    head.appendChild(cur);
+    const diamond = el("button", { class: "btn btn-xs mp-diamond", title: "現在位置に中間点を打ってアニメ有効化" });
+    diamond.textContent = "◆";
+    diamond.onclick = () => {
+      enableStatusAnimation(layer, def.key, liveLocal(layer, ctx));
+      ctx.onRebuild ? ctx.onRebuild() : ctx.onChange();
+    };
+    head.appendChild(diamond);
     box.appendChild(head);
+
+    const row = sliderNumberRow(def, range, st.values[0], (v) => {
+      st.values[0] = clampDef(v, def);
+      // enabled=false のときは全中間点の値を揃える(一定値を保つ)
+      for (let i = 0; i < st.values.length; i++) st.values[i] = st.values[0];
+      ctx.onChange();
+    });
+    box.appendChild(row);
   } else {
-    // 現在値(読み取り専用の目安)
     const cur = el("span", { class: "status-readout" });
     cur.textContent = round2(evalStatusValue(mp, st, local));
     head.appendChild(cur);
+    const off = el("button", { class: "btn btn-xs", title: "アニメを無効化(一定値に戻す)" });
+    off.textContent = "一定値に";
+    off.onclick = () => { disableStatusAnimation(layer, def.key); ctx.onRebuild ? ctx.onRebuild() : ctx.onChange(); };
+    head.appendChild(off);
     box.appendChild(head);
 
     const list = el("div", { class: "kv-list" });
     mp.forEach((t, i) => {
-      const r = el("div", { class: "kv-row" });
-      const label = el("span", { class: "kv-t" }); label.textContent = `${Math.round(t * 100)}%`;
-      const vIn = el("input", { type: "number", step: def.step, value: round2(st.values[i]) });
-      vIn.oninput = () => { const v = parseFloat(vIn.value); if (!isNaN(v)) { st.values[i] = clampDef(v, def); ctx.onChange(); } };
-      r.append(label, vIn);
-      // 補間(i>=1: 点 i-1 → i の区間)
+      const r = el("div", { class: "kv-point" });
+      const topline = el("div", { class: "kv-row" });
+      const label = el("span", { class: "kv-t" + (Math.abs(t - local) < 0.02 ? " near" : "") });
+      label.textContent = `${Math.round(t * 100)}%`;
+      topline.appendChild(label);
       if (i === 0) {
         const s = el("span", { class: "kv-start" }); s.textContent = "始点";
-        r.appendChild(s);
+        topline.appendChild(s);
       } else {
         const sel = el("select", { class: "kv-interp", title: "ひとつ前の点からの補間方法" });
         for (const k of INTERP_KEYS) {
@@ -1627,13 +1673,28 @@ function renderStatusRow(parent, layer, def, local, ctx) {
           sel.appendChild(o);
         }
         sel.onchange = () => { st.interps[i] = sel.value; ctx.onChange(); };
-        r.appendChild(sel);
+        topline.appendChild(sel);
       }
+      r.appendChild(topline);
+      // 値(数値+スライダー)
+      r.appendChild(sliderNumberRow(def, range, st.values[i], (v) => { st.values[i] = clampDef(v, def); ctx.onChange(); }));
       list.appendChild(r);
     });
     box.appendChild(list);
   }
   parent.appendChild(box);
+}
+
+// 数値入力 + スライダーの行。双方向同期。onInput(value) を呼ぶ。
+function sliderNumberRow(def, range, value, onInput) {
+  const row = el("div", { class: "slider-row" });
+  const num = el("input", { type: "number", step: def.step, value: round2(value), class: "slider-num" });
+  if (def.min != null) num.min = def.min; if (def.max != null) num.max = def.max;
+  const sld = el("input", { type: "range", min: range.min, max: range.max, step: def.step, value, class: "val-slider" });
+  num.oninput = () => { const v = parseFloat(num.value); if (!isNaN(v)) { sld.value = v; onInput(v); } };
+  sld.oninput = () => { const v = parseFloat(sld.value); num.value = round2(v); onInput(v); };
+  row.append(sld, num);
+  return row;
 }
 
 // ---- 素材固有パラメータ ----
@@ -1819,6 +1880,19 @@ function renderTimeline(body, project, state, ctx) {
   const head = tlEl("div", { class: "tl-playhead" }); head.id = "tlPlayhead";
   body.appendChild(head);
   updatePlayhead(body, project, state.time);
+
+  // アイテム以外(トラックの空き/body背景)をクリックで、その位置に再生ヘッドを移動
+  const seekFromEvent = (e) => {
+    // バー・ハンドル・ラベル上は無視(それぞれの操作が優先)
+    if (e.target.closest && e.target.closest(".tl-bar, .tl-label, .tl-handle")) return;
+    const trackEl = body.querySelector(".tl-track");
+    if (!trackEl) return;
+    const rect = trackEl.getBoundingClientRect();
+    const ratio = (e.clientX - rect.left) / rect.width;
+    if (ratio < 0 || ratio > 1) return;
+    ctx.onSeek && ctx.onSeek(ratio * project.duration);
+  };
+  body.addEventListener("mousedown", seekFromEvent);
 }
 
 function renderPointMarkers(bar, layer) {
@@ -1946,6 +2020,7 @@ function init() {
   buildLibrary();
   wireTop();
   wireTransport();
+  wireKeyboard();
   // 初期プリセットを1つ置いておく
   addPreset("rotate-frame-text");
   refresh();
@@ -2050,6 +2125,13 @@ function timelineCtx() {
       toast("中間点を追加しました");
       refresh();
     },
+    onSeek: (sec) => {
+      state.playing = false;
+      updatePlayButton();
+      seekTo(sec);
+      // 再生位置が変わったら右パネルの現在値表示も更新
+      drawInspectorAndStage();
+    },
   };
 }
 
@@ -2067,12 +2149,7 @@ function drawInspectorAndStage() {
     onChange: () => { drawStage(); updateBarsLight(); },
     onRebuild: () => refresh(),   // 中間点の増減など、パネルの行数が変わる操作で全再構築
     toast: (m) => toast(m),
-    onDelete: (id) => {
-      project.layers = project.layers.filter((l) => l.id !== id);
-      state.activePresetParams = state.activePresetParams.filter((p) => p.layer !== id);
-      if (state.selectedId === id) state.selectedId = project.layers[0]?.id || null;
-      refresh();
-    },
+    onDelete: (id) => deleteLayer(id),
     onDuplicate: (id) => duplicateLayer(id),
     requestImage: (cb) => requestImage(cb),
   });
@@ -2133,12 +2210,74 @@ function loop(ts) {
     const dt = (ts - lastTs) / 1000;
     lastTs = ts;
     state.time += dt;
-    if (state.time >= project.duration) state.time = 0;
+    // 最後まで到達したら末尾で停止(ループしない)
+    if (state.time >= project.duration) {
+      state.time = project.duration;
+      state.playing = false;
+      updatePlayButton();
+    }
     drawStage();
   } else {
     lastTs = 0;
   }
   requestAnimationFrame(loop);
+}
+
+// 再生ヘッドを秒で設定(範囲clamp + 再描画)
+function seekTo(sec) {
+  state.time = Math.min(project.duration, Math.max(0, sec));
+  drawStage();
+}
+
+// 入力欄にフォーカスがある間はショートカットを無効化する
+function typingInField() {
+  const a = document.activeElement;
+  if (!a) return false;
+  const tag = a.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || a.isContentEditable;
+}
+
+// ---- キーボードショートカット ----
+function wireKeyboard() {
+  document.addEventListener("keydown", (e) => {
+    if (typingInField()) return;
+    const frame = 1 / project.fps;
+    switch (e.key) {
+      case " ": // スペース: 再生/停止
+        e.preventDefault();
+        // 末尾で止まっているなら先頭から再生
+        if (!state.playing && state.time >= project.duration - 1e-6) state.time = 0;
+        state.playing = !state.playing;
+        updatePlayButton();
+        break;
+      case "ArrowRight": // 1フレーム進む(長押しで連続=キーリピート)
+        e.preventDefault();
+        state.playing = false; updatePlayButton();
+        seekTo(state.time + frame);
+        break;
+      case "ArrowLeft": // 1フレーム戻る
+        e.preventDefault();
+        state.playing = false; updatePlayButton();
+        seekTo(state.time - frame);
+        break;
+      case "Delete":
+      case "Backspace": // 選択中アイテムを削除
+        if (state.selectedId) {
+          e.preventDefault();
+          deleteLayer(state.selectedId);
+        }
+        break;
+    }
+  });
+}
+
+// レイヤー削除(キーボード/ボタン共通)
+function deleteLayer(id) {
+  project.layers = project.layers.filter((l) => l.id !== id);
+  state.activePresetParams = state.activePresetParams.filter((p) => p.layer !== id);
+  if (state.selectedId === id) state.selectedId = project.layers[0]?.id || null;
+  toast("アイテムを削除しました");
+  refresh();
 }
 
 // ---- トップバー配線 ----

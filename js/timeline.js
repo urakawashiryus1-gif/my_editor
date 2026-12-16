@@ -61,6 +61,19 @@ export function renderTimeline(body, project, state, ctx) {
   const head = tlEl("div", { class: "tl-playhead" }); head.id = "tlPlayhead";
   body.appendChild(head);
   updatePlayhead(body, project, state.time);
+
+  // アイテム以外(トラックの空き/body背景)をクリックで、その位置に再生ヘッドを移動
+  const seekFromEvent = (e) => {
+    // バー・ハンドル・ラベル上は無視(それぞれの操作が優先)
+    if (e.target.closest && e.target.closest(".tl-bar, .tl-label, .tl-handle")) return;
+    const trackEl = body.querySelector(".tl-track");
+    if (!trackEl) return;
+    const rect = trackEl.getBoundingClientRect();
+    const ratio = (e.clientX - rect.left) / rect.width;
+    if (ratio < 0 || ratio > 1) return;
+    ctx.onSeek && ctx.onSeek(ratio * project.duration);
+  };
+  body.addEventListener("mousedown", seekFromEvent);
 }
 
 function renderPointMarkers(bar, layer) {
