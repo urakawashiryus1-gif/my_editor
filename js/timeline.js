@@ -33,7 +33,7 @@ export function renderTimeline(body, project, state, ctx) {
     bar.style.width = ((layer.end - layer.start) / dur) * 100 + "%";
     bar.style.background = barGradient(layer.color || "#5570e8");
     bar.textContent = layer.name;
-    bar.onclick = () => ctx.onSelect(layer.id);
+    // 選択は mousedown(setupDrag内)で行う。click は再描画でノードが差し替わり取りこぼすため使わない。
 
     // 中間点マーカー(共通中間点を菱形で表示)
     renderPointMarkers(bar, layer);
@@ -137,36 +137,48 @@ export function updatePlayhead(body, project, time) {
 }
 
 function setupDrag(bar, hL, hR, track, layer, project, ctx) {
-  let mode = null, startX = 0, origStart = 0, origEnd = 0;
-  const dur = project.duration;
+  let mode = null, startX = 0, origStart = 0, origEnd = 0, moved = false;
+
   const down = (m) => (e) => {
     if (layer.locked) return;
     if (e.button !== 0) return; // 左クリックのみ
     e.preventDefault(); e.stopPropagation();
-    mode = m; startX = e.clientX; origStart = layer.start; origEnd = layer.end;
+    // まず選択(クリックだけでも編集画面が開く)
+    ctx.onSelect(layer.id);
+    mode = m; startX = e.clientX; moved = false;
+    origStart = layer.start; origEnd = layer.end;
     document.addEventListener("mousemove", move);
     document.addEventListener("mouseup", up);
   };
   const move = (e) => {
     const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const dur = Math.max(1e-6, project.duration);     // ドラッグ中は常に最新の尺を参照
     const delta = ((e.clientX - startX) / rect.width) * dur;
+    if (Math.abs(e.clientX - startX) > 2) moved = true;
+    // 上限: 尺の2倍まで(暴走防止)
+    const cap = dur * 2;
     if (mode === "move") {
       const len = origEnd - origStart;
-      let ns = Math.max(0, origStart + delta); // 末尾は尺に合わせて伸ばせる
+      let ns = Math.max(0, Math.min(cap - len, origStart + delta));
       layer.start = ns; layer.end = ns + len;
     } else if (mode === "left") {
       layer.start = Math.max(0, Math.min(layer.end - 0.1, origStart + delta));
     } else if (mode === "right") {
-      // 現在の尺を超えて伸ばせる(確定時に尺が追従する)
-      layer.end = Math.max(layer.start + 0.1, origEnd + delta);
+      layer.end = Math.max(layer.start + 0.1, Math.min(cap, origEnd + delta));
     }
-    ctx.onChange();
+    // ドラッグ中はタイムラインを作り直さず、この1本のバーの見た目だけ更新(ノード差し替え回避)
+    bar.style.left = (layer.start / dur) * 100 + "%";
+    bar.style.width = ((layer.end - layer.start) / dur) * 100 + "%";
+    ctx.onDrag ? ctx.onDrag() : ctx.onChange();
   };
   const up = () => {
-    mode = null;
     document.removeEventListener("mousemove", move);
     document.removeEventListener("mouseup", up);
-    ctx.onCommit && ctx.onCommit();
+    const didMove = moved && mode;
+    mode = null; moved = false;
+    // 実際に動かしたときだけ確定処理(尺の再計算+再描画)。単なるクリックは選択のみ。
+    if (didMove) ctx.onCommit && ctx.onCommit();
   };
   bar.addEventListener("mousedown", down("move"));
   hL.addEventListener("mousedown", down("left"));

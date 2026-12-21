@@ -2838,7 +2838,7 @@ function renderTimeline(body, project, state, ctx) {
     bar.style.width = ((layer.end - layer.start) / dur) * 100 + "%";
     bar.style.background = barGradient(layer.color || "#5570e8");
     bar.textContent = layer.name;
-    bar.onclick = () => ctx.onSelect(layer.id);
+    // 選択は mousedown(setupDrag内)で行う。click は再描画でノードが差し替わり取りこぼすため使わない。
 
     // 中間点マーカー(共通中間点を菱形で表示)
     renderPointMarkers(bar, layer);
@@ -2941,36 +2941,48 @@ function updatePlayhead(body, project, time) {
 }
 
 function setupDrag(bar, hL, hR, track, layer, project, ctx) {
-  let mode = null, startX = 0, origStart = 0, origEnd = 0;
-  const dur = project.duration;
+  let mode = null, startX = 0, origStart = 0, origEnd = 0, moved = false;
+
   const down = (m) => (e) => {
     if (layer.locked) return;
     if (e.button !== 0) return; // 左クリックのみ
     e.preventDefault(); e.stopPropagation();
-    mode = m; startX = e.clientX; origStart = layer.start; origEnd = layer.end;
+    // まず選択(クリックだけでも編集画面が開く)
+    ctx.onSelect(layer.id);
+    mode = m; startX = e.clientX; moved = false;
+    origStart = layer.start; origEnd = layer.end;
     document.addEventListener("mousemove", move);
     document.addEventListener("mouseup", up);
   };
   const move = (e) => {
     const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const dur = Math.max(1e-6, project.duration);     // ドラッグ中は常に最新の尺を参照
     const delta = ((e.clientX - startX) / rect.width) * dur;
+    if (Math.abs(e.clientX - startX) > 2) moved = true;
+    // 上限: 尺の2倍まで(暴走防止)
+    const cap = dur * 2;
     if (mode === "move") {
       const len = origEnd - origStart;
-      let ns = Math.max(0, origStart + delta); // 末尾は尺に合わせて伸ばせる
+      let ns = Math.max(0, Math.min(cap - len, origStart + delta));
       layer.start = ns; layer.end = ns + len;
     } else if (mode === "left") {
       layer.start = Math.max(0, Math.min(layer.end - 0.1, origStart + delta));
     } else if (mode === "right") {
-      // 現在の尺を超えて伸ばせる(確定時に尺が追従する)
-      layer.end = Math.max(layer.start + 0.1, origEnd + delta);
+      layer.end = Math.max(layer.start + 0.1, Math.min(cap, origEnd + delta));
     }
-    ctx.onChange();
+    // ドラッグ中はタイムラインを作り直さず、この1本のバーの見た目だけ更新(ノード差し替え回避)
+    bar.style.left = (layer.start / dur) * 100 + "%";
+    bar.style.width = ((layer.end - layer.start) / dur) * 100 + "%";
+    ctx.onDrag ? ctx.onDrag() : ctx.onChange();
   };
   const up = () => {
-    mode = null;
     document.removeEventListener("mousemove", move);
     document.removeEventListener("mouseup", up);
-    ctx.onCommit && ctx.onCommit();
+    const didMove = moved && mode;
+    mode = null; moved = false;
+    // 実際に動かしたときだけ確定処理(尺の再計算+再描画)。単なるクリックは選択のみ。
+    if (didMove) ctx.onCommit && ctx.onCommit();
   };
   bar.addEventListener("mousedown", down("move"));
   hL.addEventListener("mousedown", down("left"));
@@ -3061,8 +3073,12 @@ function clampInt(v, min, max, def) {
 // プロジェクト尺を、最も長いレイヤーの終端に自動で合わせる
 function fitDuration() {
   if (project.layers.length === 0) return;
-  const maxEnd = project.layers.reduce((m, l) => Math.max(m, l.end), 0);
-  const d = Math.max(0.5, Math.round(maxEnd * 100) / 100);
+  let maxEnd = 0;
+  for (const l of project.layers) {
+    if (Number.isFinite(l.end) && l.end > maxEnd) maxEnd = l.end;
+  }
+  if (!Number.isFinite(maxEnd) || maxEnd <= 0) return;
+  const d = Math.max(0.5, Math.min(600, Math.round(maxEnd * 100) / 100)); // 上限10分
   if (Math.abs(d - project.duration) < 1e-6) return;
   project.duration = d;
   const inp = $("duration");
@@ -3129,9 +3145,10 @@ function presetContextFor(layer) {
 function timelineCtx() {
   return {
     onSelect: (id) => { state.selectedId = id; refresh(); },
-    // バーのドラッグ中など高頻度の更新: 重いインスペクタ再構築はせず、canvasとバーだけ更新
     onChange: () => { drawStage(); updateBarsLight(); },
-    // ドラッグ確定時: 尺を最長レイヤーに合わせ直す
+    // ドラッグ中(高頻度): canvasだけ再描画。タイムライン/インスペクタは作り直さない。
+    onDrag: () => { drawStage(); },
+    // ドラッグ確定時: 尺を最長レイヤーに合わせ直してから全再描画
     onCommit: () => { fitDuration(); refresh(); },
     onToggleHidden: (id) => {
       const l = project.layers.find((x) => x.id === id);
@@ -3172,7 +3189,8 @@ function drawInspectorAndStage() {
   renderInspector($("inspectorBody"), layer, {
     preset: layer ? presetContextFor(layer) : null,
     project, state,
-    onChange: () => { drawStage(); updateBarsLight(); },
+    // 値編集(スライダー/数値)は高頻度。canvas だけ再描画し、重いタイムライン再構築はしない。
+    onChange: () => { drawStage(); },
     onRebuild: () => refresh(),   // 中間点の増減など、パネルの行数が変わる操作で全再構築
     toast: (m) => toast(m),
     onDelete: (id) => deleteLayer(id),
