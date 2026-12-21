@@ -2,7 +2,7 @@
 // 中間点はアイテム共通(layer.midpoints)。各ステータスは midpoints に沿った値と、
 // 区間ごとの補間方法(interps)をステータス別に持つ(= YMM4標準の「い」)。
 import { INTERPOLATIONS, INTERP_KEYS, STATUS_KEYS, evalStatusValue,
-  ensureStatus, enableStatusAnimation, disableStatusAnimation,
+  ensureStatus, disableStatusAnimation,
   addMidpoint, removeMidpoint } from "./status.js";
 import { EASING_NAMES } from "./easing.js";
 
@@ -88,7 +88,6 @@ function currentLocal(layer, ctx) {
 function renderMidpointBar(parent, layer, ctx) {
   const local = currentLocal(layer, ctx);
   const dur = Math.max(1e-6, layer.end - layer.start);
-  const localSec = (ctx.state ? ctx.state.time : layer.start) - layer.start;
 
   // 現在位置のライブ表示(再生ヘッドがこのアイテム内のどこか)
   const live = el("div", { class: "mp-live", id: "mpLive" });
@@ -98,7 +97,7 @@ function renderMidpointBar(parent, layer, ctx) {
   const enabledCount = STATUS_KEYS.filter((k) => layer.status[k] && layer.status[k].enabled).length;
   const info = el("div", { class: "mp-info" });
   info.textContent = enabledCount === 0
-    ? "どのステータスもアニメ無効（一定値）。各行の「◆」で現在位置に中間点を打つと段階変化できます。"
+    ? "中間点を足して各ステータスの「◇」を押すと段階変化します。中間点の追加/削除はここで行います。"
     : `中間点 ${layer.midpoints.length} 個 / アニメ有効 ${enabledCount} 項目`;
   parent.appendChild(info);
 
@@ -125,7 +124,7 @@ function renderMidpointBar(parent, layer, ctx) {
   // 追加/削除ボタン
   const actions = el("div", { class: "mp-actions" });
   const add = el("button", { class: "btn btn-xs" });
-  add.textContent = `＋ 現在位置(${Math.round(local * 100)}%)に中間点`;
+  add.textContent = "＋ 現在位置に中間点を追加";
   add.onclick = () => {
     const l2 = currentLocal(layer, ctx); // クリック時点で取り直し(再生位置移動後も正しい)
     const idx = addMidpoint(layer, l2);
@@ -160,13 +159,6 @@ function livePosText(layer, ctx) {
   return `再生位置 ${time.toFixed(2)}s ／ アイテム内 ${sec.toFixed(2)}s（${Math.round(local * 100)}%）`;
 }
 
-// 現在の再生位置 local を「クリック時点」で取り直すヘルパ(再生位置移動後のズレ防止)
-function liveLocal(layer, ctx) {
-  const t = ctx.state ? ctx.state.time : layer.start;
-  const dur = Math.max(1e-6, layer.end - layer.start);
-  return Math.min(1, Math.max(0, (t - layer.start) / dur));
-}
-
 // スライダーの範囲(ステータス別)
 function sliderRange(def, project) {
   const w = project ? project.width : 1920, h = project ? project.height : 1080;
@@ -196,17 +188,28 @@ function renderStatusRow(parent, layer, def, local, ctx) {
   title.textContent = def.label + (def.unit ? `（${def.unit}）` : "");
   head.appendChild(title);
 
+  // アニメ有効/無効のトグル(◇=無効, ◆=有効)。中間点は増やさない(追加は「中間点」セクション)。
+  const toggle = el("button", {
+    class: "btn btn-xs anim-toggle" + (st.enabled ? " on" : ""),
+    title: st.enabled ? "アニメ有効(押すと一定値に戻す)" : "このステータスをアニメ有効にする",
+  });
+  toggle.textContent = st.enabled ? "◆" : "◇";
+  toggle.onclick = () => {
+    if (st.enabled) {
+      disableStatusAnimation(layer, def.key);
+    } else {
+      st.enabled = true;
+      if (layer.midpoints.length < 2) {
+        ctx.toast && ctx.toast("中間点が1つだけです。上の「中間点」で点を追加すると段階変化します。");
+      }
+    }
+    ctx.onRebuild ? ctx.onRebuild() : ctx.onChange();
+  };
+
   if (!st.enabled) {
-    // 単一値 + スライダー
     const cur = el("span", { class: "status-readout" }); cur.textContent = round2(st.values[0]);
     head.appendChild(cur);
-    const diamond = el("button", { class: "btn btn-xs mp-diamond", title: "現在位置に中間点を打ってアニメ有効化" });
-    diamond.textContent = "◆";
-    diamond.onclick = () => {
-      enableStatusAnimation(layer, def.key, liveLocal(layer, ctx));
-      ctx.onRebuild ? ctx.onRebuild() : ctx.onChange();
-    };
-    head.appendChild(diamond);
+    head.appendChild(toggle);
     box.appendChild(head);
 
     const row = sliderNumberRow(def, range, st.values[0], (v) => {
@@ -220,10 +223,7 @@ function renderStatusRow(parent, layer, def, local, ctx) {
     const cur = el("span", { class: "status-readout" });
     cur.textContent = round2(evalStatusValue(mp, st, local));
     head.appendChild(cur);
-    const off = el("button", { class: "btn btn-xs", title: "アニメを無効化(一定値に戻す)" });
-    off.textContent = "一定値に";
-    off.onclick = () => { disableStatusAnimation(layer, def.key); ctx.onRebuild ? ctx.onRebuild() : ctx.onChange(); };
-    head.appendChild(off);
+    head.appendChild(toggle);
     box.appendChild(head);
 
     const list = el("div", { class: "kv-list" });

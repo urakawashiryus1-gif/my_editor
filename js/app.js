@@ -300,6 +300,16 @@ function wireKeyboard() {
         state.playing = false; updatePlayButton();
         seekTo(state.time - frame);
         break;
+      case "Home": // 先頭へ
+        e.preventDefault();
+        state.playing = false; updatePlayButton();
+        seekTo(0);
+        break;
+      case "End": // 末尾へ
+        e.preventDefault();
+        state.playing = false; updatePlayButton();
+        seekTo(project.duration);
+        break;
       case "Delete":
       case "Backspace": // 選択中アイテムを削除
         if (state.selectedId) {
@@ -337,7 +347,13 @@ function wireTop() {
 
 // ---- 再生操作 ----
 function wireTransport() {
-  $("btnPlay").onclick = () => { state.playing = !state.playing; updatePlayButton(); };
+  $("btnPlay").onclick = () => {
+    // 末尾で止まっている状態で再生を押したら先頭から
+    if (!state.playing && state.time >= project.duration - 1e-6) state.time = 0;
+    state.playing = !state.playing;
+    updatePlayButton();
+    drawStage();
+  };
   $("btnStop").onclick = () => { state.playing = false; state.time = 0; updatePlayButton(); drawStage(); };
   $("scrubber").addEventListener("input", (e) => {
     state.playing = false;
