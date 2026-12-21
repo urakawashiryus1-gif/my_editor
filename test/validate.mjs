@@ -8,6 +8,7 @@ import { PRESETS, getPreset, CATEGORIES } from "../js/presets.js";
 import { evalStatus, evalStatusValue, defaultStatus, ensureStatus, addMidpoint, removeMidpoint,
   enableStatusAnimation, disableStatusAnimation,
   INTERP_KEYS, INTERPOLATIONS, STATUS_KEYS } from "../js/status.js";
+import { EFFECTS, EFFECT_TYPES, createEffect, evalEffectParams } from "../js/effects.js";
 import { writeFileSync } from "node:fs";
 
 let fail = 0;
@@ -85,6 +86,26 @@ for (const p of PRESETS) {
     STATUS_KEYS.every((k) => l.status[k] && l.status[k].values.length === l.midpoints.length));
   ok(allOk, `共通中間点+整合: ${p.name}`);
 }
+
+// ---- 映像エフェクト ----
+console.log("effects:");
+ok(EFFECT_TYPES.length >= 6, `エフェクト ${EFFECT_TYPES.length} 種(>=6)`);
+ok(["outline","shadow","colorAdjust","mosaic","blur","clip"].every((t) => EFFECTS[t]),
+  "縁取り/影/色調補正/モザイク/ぼかし/クリッピングを含む");
+// createEffect は default 値で params を初期化
+const fx = createEffect("outline");
+ok(fx && fx.type === "outline" && fx.params.size === 4 && fx.params.color === "#ffffff", "createEffect(outline) 既定値");
+ok(fx.anim && typeof fx.anim === "object", "createEffect は anim を持つ");
+ok(createEffect("shadow").params.distance === 12, "createEffect(shadow) 距離既定12");
+// evalEffectParams: anim無しは固定値、anim有りは中間点評価
+const L2 = ensureStatus({ start: 0, end: 2, midpoints: [0, 1], status: defaultStatus(0, 0) });
+const e2 = createEffect("blur");
+e2.params.amount = 5;
+ok(evalEffectParams(e2, L2, 0).amount === 5, "anim無し: 固定値5");
+e2.anim.amount = { values: [0, 20], interps: [null, "linear"], enabled: true };
+ok(Math.abs(evalEffectParams(e2, L2, 1).amount - 10) < 0.01, "anim有り: ローカル0.5で中間値10");
+ok(evalEffectParams(e2, L2, 0).amount === 0, "anim有り: 始点0");
+ok(evalEffectParams(e2, L2, 2).amount === 20, "anim有り: 終点20");
 
 // ---- easing ----
 console.log("easing:");

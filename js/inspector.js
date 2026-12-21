@@ -4,6 +4,7 @@
 import { INTERPOLATIONS, INTERP_KEYS, STATUS_KEYS, evalStatusValue,
   ensureStatus, disableStatusAnimation,
   addMidpoint, removeMidpoint } from "./status.js";
+import { EFFECTS, EFFECT_TYPES, createEffect, evalEffectParams } from "./effects.js";
 import { EASING_NAMES } from "./easing.js";
 
 const STATUS_DEFS = [
@@ -67,6 +68,11 @@ export function renderInspector(container, layer, ctx) {
     for (const p of mine) renderParam(ps, layer, p, ctx);
     container.appendChild(ps);
   }
+
+  // ===== 映像エフェクト(スタック) =====
+  const fx = section("映像エフェクト");
+  renderEffects(fx, layer, local, ctx);
+  container.appendChild(fx);
 
   // ===== 操作 =====
   const act = el("div", { class: "insp-actions" });
@@ -158,6 +164,144 @@ function livePosText(layer, ctx) {
   if (!inRange) return `再生位置 ${time.toFixed(2)}s（このアイテムの範囲外）`;
   return `再生位置 ${time.toFixed(2)}s ／ アイテム内 ${sec.toFixed(2)}s（${Math.round(local * 100)}%）`;
 }
+
+// ---- 映像エフェクト(順序ありスタック) ----
+function renderEffects(parent, layer, local, ctx) {
+  if (!Array.isArray(layer.effects)) layer.effects = [];
+
+  // 追加UI
+  const addRow = el("div", { class: "fx-add" });
+  const sel = el("select", { class: "fx-add-sel" });
+  sel.appendChild(opt("", "＋ エフェクトを追加…"));
+  for (const t of EFFECT_TYPES) sel.appendChild(opt(t, EFFECTS[t].label));
+  sel.onchange = () => {
+    if (!sel.value) return;
+    const eff = createEffect(sel.value);
+    if (eff) { layer.effects.push(eff); ctx.onRebuild ? ctx.onRebuild() : ctx.onChange(); }
+    sel.value = "";
+  };
+  addRow.appendChild(sel);
+  parent.appendChild(addRow);
+
+  if (layer.effects.length === 0) {
+    const hint = el("div", { class: "mp-info" });
+    hint.textContent = "エフェクトなし。上から順に適用されます（順番で見え方が変わります）。";
+    parent.appendChild(hint);
+    return;
+  }
+
+  layer.effects.forEach((eff, i) => {
+    const def = EFFECTS[eff.type];
+    if (!def) return;
+    const card = el("div", { class: "fx-card" });
+
+    // ヘッダ: 名前 + 並べ替え + 削除
+    const head = el("div", { class: "fx-head" });
+    const name = el("span", { class: "fx-name" });
+    name.textContent = `${i + 1}. ${def.label}`;
+    head.appendChild(name);
+    const up = el("button", { class: "btn btn-xs", title: "上へ(先に適用)" }); up.textContent = "↑";
+    up.disabled = i === 0;
+    up.onclick = () => { swap(layer.effects, i, i - 1); ctx.onRebuild ? ctx.onRebuild() : ctx.onChange(); };
+    const down = el("button", { class: "btn btn-xs", title: "下へ(後に適用)" }); down.textContent = "↓";
+    down.disabled = i === layer.effects.length - 1;
+    down.onclick = () => { swap(layer.effects, i, i + 1); ctx.onRebuild ? ctx.onRebuild() : ctx.onChange(); };
+    const del = el("button", { class: "btn btn-xs btn-del", title: "削除" }); del.textContent = "×";
+    del.onclick = () => { layer.effects.splice(i, 1); ctx.onRebuild ? ctx.onRebuild() : ctx.onChange(); };
+    head.append(up, down, del);
+    card.appendChild(head);
+
+    // 各パラメータ
+    for (const pr of def.params) renderEffectParam(card, layer, eff, pr, local, ctx);
+    parent.appendChild(card);
+  });
+}
+
+function renderEffectParam(parent, layer, eff, pr, local, ctx) {
+  const row = el("div", { class: "fx-param" });
+  const head = el("div", { class: "status-head" });
+  const title = el("span", { class: "status-title" });
+  title.textContent = pr.label + (pr.unit ? `（${pr.unit}）` : "");
+  head.appendChild(title);
+
+  if (pr.type === "color") {
+    const inp = el("input", { type: "color", value: normColor(eff.params[pr.key]) });
+    inp.oninput = () => { eff.params[pr.key] = inp.value; ctx.onChange(); };
+    head.appendChild(inp);
+    row.appendChild(head);
+    parent.appendChild(row);
+    return;
+  }
+
+  // number / angle: アニメトグル(中間点対応) + 数値+スライダー
+  const anim = eff.anim[pr.key];
+  const animOn = !!(anim && anim.enabled);
+  if (pr.animatable) {
+    const cur = el("span", { class: "status-readout" });
+    const effVal = evalEffectParams(eff, layer, ctx.state ? ctx.state.time : layer.start)[pr.key];
+    cur.textContent = round2(effVal);
+    head.appendChild(cur);
+    const tg = el("button", { class: "btn btn-xs anim-toggle" + (animOn ? " on" : ""),
+      title: animOn ? "アニメ有効(押すと一定値に)" : "このエフェクト値をアニメ有効に" });
+    tg.textContent = animOn ? "◆" : "◇";
+    tg.onclick = () => {
+      if (animOn) { eff.anim[pr.key].enabled = false; }
+      else {
+        // 中間点に沿った values 配列を用意(現在の固定値で全点を埋める)
+        const n = layer.midpoints.length;
+        const base = eff.params[pr.key];
+        eff.anim[pr.key] = { values: Array(n).fill(base), interps: Array(n).fill("linear"), enabled: true };
+        eff.anim[pr.key].interps[0] = null;
+        if (n < 2) ctx.toast && ctx.toast("中間点を追加すると段階変化します（上の「中間点」）");
+      }
+      ctx.onRebuild ? ctx.onRebuild() : ctx.onChange();
+    };
+    head.appendChild(tg);
+  }
+  row.appendChild(head);
+
+  const defRange = { min: pr.min, max: pr.max, step: pr.step || 1 };
+  if (animOn) {
+    // 中間点ごとに値+補間
+    ensureEffectAnimLength(eff.anim[pr.key], layer.midpoints.length);
+    const list = el("div", { class: "kv-list" });
+    layer.midpoints.forEach((t, i) => {
+      const r = el("div", { class: "kv-point" });
+      const top = el("div", { class: "kv-row" });
+      const lab = el("span", { class: "kv-t" + (Math.abs(t - local) < 0.02 ? " near" : "") });
+      lab.textContent = `${Math.round(t * 100)}%`;
+      top.appendChild(lab);
+      if (i === 0) { const s = el("span", { class: "kv-start" }); s.textContent = "始点"; top.appendChild(s); }
+      else {
+        const isel = el("select", { class: "kv-interp" });
+        for (const k of INTERP_KEYS) { const o = opt(k, INTERPOLATIONS[k].label); if ((eff.anim[pr.key].interps[i] || "linear") === k) o.selected = true; isel.appendChild(o); }
+        isel.onchange = () => { eff.anim[pr.key].interps[i] = isel.value; ctx.onChange(); };
+        top.appendChild(isel);
+      }
+      r.appendChild(top);
+      r.appendChild(sliderNumberRow(defRange2(pr), defRange, eff.anim[pr.key].values[i],
+        (v) => { eff.anim[pr.key].values[i] = v; ctx.onChange(); }));
+      list.appendChild(r);
+    });
+    row.appendChild(list);
+  } else {
+    row.appendChild(sliderNumberRow(defRange2(pr), defRange, eff.params[pr.key],
+      (v) => { eff.params[pr.key] = v; ctx.onChange(); }));
+  }
+  parent.appendChild(row);
+}
+
+// sliderNumberRow 用に def 形(step/min/max)を作る
+function defRange2(pr) { return { step: pr.step || 1, min: pr.min, max: pr.max }; }
+// エフェクトanimのvalues/interps長をmidpointsに合わせる
+function ensureEffectAnimLength(a, n) {
+  while (a.values.length < n) a.values.push(a.values[a.values.length - 1] ?? 0);
+  a.values.length = n;
+  while (a.interps.length < n) a.interps.push(a.interps.length === 0 ? null : "linear");
+  a.interps.length = n;
+  a.interps[0] = null;
+}
+function swap(arr, i, j) { const t = arr[i]; arr[i] = arr[j]; arr[j] = t; }
 
 // スライダーの範囲(ステータス別)
 function sliderRange(def, project) {
