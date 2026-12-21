@@ -11,6 +11,7 @@
 
 import { applyEasing, lerp } from "./easing.js";
 import { evalStatus, localProgress } from "./status.js";
+import { applyEffects } from "./effects.js";
 
 // 素材固有プロパティ(tracks=従来キーフレーム)の評価。常設ステータスとは別系統。
 export function evalProp(layer, prop, time) {
@@ -287,18 +288,13 @@ const BLEND_MAP = {
   multiply: "multiply", overlay: "overlay", lighten: "lighten", darken: "darken",
 };
 
-// レイヤー1枚を常設ステータスを適用して描画
-function drawLayer(ctx, layer, time, g) {
+// レイヤーの「中身」を、常設ステータスの変形を適用して描く(エフェクト前の素の絵)
+function paintLayerContent(ctx, layer, time, g, st) {
   const fn = drawers[layer.type];
   if (!fn) return;
-  const st = evalStatus(layer, time);
   ctx.save();
-  ctx.globalAlpha = Math.min(1, Math.max(0, st.opacity));
-  ctx.globalCompositeOperation = BLEND_MAP[layer.blend] || "source-over";
-  // 画面中心を原点に + ステータスの X/Y で移動
   ctx.translate(g.width / 2 + st.x, g.height / 2 + st.y);
   ctx.rotate(st.angle);
-  // 拡大率 + 縦横比 + 左右反転
   const sx = st.scale * st.aspect * (st.flipH ? -1 : 1);
   const sy = st.scale;
   ctx.scale(sx, sy);
@@ -306,12 +302,56 @@ function drawLayer(ctx, layer, time, g) {
   ctx.restore();
 }
 
+// レイヤー1枚を描画(エフェクトがあればオフスクリーン経由で加工)
+function drawLayer(ctx, layer, time, g) {
+  const fn = drawers[layer.type];
+  if (!fn) return;
+  const st = evalStatus(layer, time);
+  const alpha = Math.min(1, Math.max(0, st.opacity));
+  const blend = BLEND_MAP[layer.blend] || "source-over";
+
+  const hasEffects = Array.isArray(layer.effects) && layer.effects.length > 0;
+  if (!hasEffects) {
+    // 速い直描き
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.globalCompositeOperation = blend;
+    paintLayerContent(ctx, layer, time, g, st);
+    ctx.restore();
+    return;
+  }
+
+  // エフェクトあり: オフスクリーンに素の絵を描き、エフェクトを順に適用して合成
+  const off = g.getScratch(g.width, g.height);
+  const octx = off.getContext("2d");
+  octx.setTransform(1, 0, 0, 1, 0, 0);
+  octx.clearRect(0, 0, off.width, off.height);
+  paintLayerContent(octx, layer, time, g, st);
+  const result = applyEffects(off, layer, time, g);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.globalCompositeOperation = blend;
+  ctx.drawImage(result, 0, 0);
+  ctx.restore();
+}
+
 // プロジェクト全体を time(秒)でキャンバスに描画
+// スクラッチcanvasのファクトリ(エフェクト用オフスクリーン)
+function makeScratch(w, h) {
+  const c = (typeof OffscreenCanvas !== "undefined")
+    ? new OffscreenCanvas(w, h)
+    : (typeof document !== "undefined" ? document.createElement("canvas") : null);
+  if (!c) return null;
+  c.width = w; c.height = h;
+  return c;
+}
+
 export function renderFrame(ctx, project, time, resources) {
   const g = {
     width: project.width,
     height: project.height,
     images: (resources && resources.images) || {},
+    getScratch: (w, h) => makeScratch(w, h),
   };
   ctx.clearRect(0, 0, project.width, project.height);
   ctx.fillStyle = project.bg || "#0d1117";

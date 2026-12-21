@@ -382,3 +382,15 @@ input[type="range"].val-slider::-moz-range-thumb {
 /* 右クリックメニューの削除項目 */
 .ctx-item.ctx-del { color: var(--danger); }
 .ctx-item.ctx-del:hover { background: var(--danger); color: #fff; }
+
+/* ===== 映像エフェクト(スタック) ===== */
+.fx-add { margin-bottom: 8px; }
+.fx-add-sel { width: 100%; }
+.fx-card {
+  background: var(--panel2); border: 1px solid var(--border);
+  border-radius: 7px; padding: 8px; margin-bottom: 8px;
+}
+.fx-head { display: flex; align-items: center; gap: 5px; margin-bottom: 6px; }
+.fx-name { flex: 1; font-size: 12px; font-weight: 600; color: var(--accent); }
+.fx-param { margin-bottom: 8px; }
+.fx-param:last-child { margin-bottom: 0; }
