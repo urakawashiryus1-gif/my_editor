@@ -135,6 +135,10 @@ function presetContextFor(layer) {
 function timelineCtx() {
   return {
     onSelect: (id) => { state.selectedId = id; refresh(); },
+    // 軽い選択: 右パネルだけ作り直し、タイムラインDOMは触らない(ドラッグ対象ノードを壊さない)
+    onSelectLight: (id) => { state.selectedId = id; drawInspectorAndStage(); },
+    // クリック(ドラッグ無し)後に、選択ハイライトを反映するための全再描画
+    onSelectRefresh: () => refresh(),
     onChange: () => { drawStage(); updateBarsLight(); },
     // ドラッグ中(高頻度): canvasだけ再描画。タイムライン/インスペクタは作り直さない。
     onDrag: () => { drawStage(); },

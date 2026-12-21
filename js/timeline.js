@@ -46,11 +46,13 @@ export function renderTimeline(body, project, state, ctx) {
     // 右クリックで中間点を追加(その位置にアイテム共通の中間点を1つ)
     bar.addEventListener("contextmenu", (e) => {
       e.preventDefault();
-      ctx.onSelect(layer.id);
+      // 位置計算は再描画の前に行う(onSelectがDOMを作り直すと rect が無効化されるため)
       const rect = track.getBoundingClientRect();
-      const globalSec = ((e.clientX - rect.left) / rect.width) * dur;
+      const px = e.clientX, py = e.clientY;
+      const globalSec = rect.width > 0 ? ((px - rect.left) / rect.width) * dur : layer.start;
       const local = tlClamp01((globalSec - layer.start) / Math.max(1e-6, layer.end - layer.start));
-      openPointMenu(e.clientX, e.clientY, layer, local, ctx);
+      ctx.onSelectLight ? ctx.onSelectLight(layer.id) : ctx.onSelect(layer.id);
+      openPointMenu(px, py, layer, local, ctx);
     });
 
     track.appendChild(bar);
@@ -143,8 +145,8 @@ function setupDrag(bar, hL, hR, track, layer, project, ctx) {
     if (layer.locked) return;
     if (e.button !== 0) return; // 左クリックのみ
     e.preventDefault(); e.stopPropagation();
-    // まず選択(クリックだけでも編集画面が開く)
-    ctx.onSelect(layer.id);
+    // 選択は「軽い」方で(タイムラインのDOMを作り直さない=ドラッグ対象ノードを壊さない)
+    ctx.onSelectLight ? ctx.onSelectLight(layer.id) : ctx.onSelect(layer.id);
     mode = m; startX = e.clientX; moved = false;
     origStart = layer.start; origEnd = layer.end;
     document.addEventListener("mousemove", move);
@@ -177,8 +179,9 @@ function setupDrag(bar, hL, hR, track, layer, project, ctx) {
     document.removeEventListener("mouseup", up);
     const didMove = moved && mode;
     mode = null; moved = false;
-    // 実際に動かしたときだけ確定処理(尺の再計算+再描画)。単なるクリックは選択のみ。
+    // 動かしたら確定(尺再計算+全再描画)。単なるクリックは選択ハイライトだけ更新。
     if (didMove) ctx.onCommit && ctx.onCommit();
+    else ctx.onSelectRefresh && ctx.onSelectRefresh();
   };
   bar.addEventListener("mousedown", down("move"));
   hL.addEventListener("mousedown", down("left"));
