@@ -63,8 +63,12 @@ function clampInt(v, min, max, def) {
 // プロジェクト尺を、最も長いレイヤーの終端に自動で合わせる
 function fitDuration() {
   if (project.layers.length === 0) return;
-  const maxEnd = project.layers.reduce((m, l) => Math.max(m, l.end), 0);
-  const d = Math.max(0.5, Math.round(maxEnd * 100) / 100);
+  let maxEnd = 0;
+  for (const l of project.layers) {
+    if (Number.isFinite(l.end) && l.end > maxEnd) maxEnd = l.end;
+  }
+  if (!Number.isFinite(maxEnd) || maxEnd <= 0) return;
+  const d = Math.max(0.5, Math.min(600, Math.round(maxEnd * 100) / 100)); // 上限10分
   if (Math.abs(d - project.duration) < 1e-6) return;
   project.duration = d;
   const inp = $("duration");
@@ -131,9 +135,10 @@ function presetContextFor(layer) {
 function timelineCtx() {
   return {
     onSelect: (id) => { state.selectedId = id; refresh(); },
-    // バーのドラッグ中など高頻度の更新: 重いインスペクタ再構築はせず、canvasとバーだけ更新
     onChange: () => { drawStage(); updateBarsLight(); },
-    // ドラッグ確定時: 尺を最長レイヤーに合わせ直す
+    // ドラッグ中(高頻度): canvasだけ再描画。タイムライン/インスペクタは作り直さない。
+    onDrag: () => { drawStage(); },
+    // ドラッグ確定時: 尺を最長レイヤーに合わせ直してから全再描画
     onCommit: () => { fitDuration(); refresh(); },
     onToggleHidden: (id) => {
       const l = project.layers.find((x) => x.id === id);
@@ -174,7 +179,8 @@ function drawInspectorAndStage() {
   renderInspector($("inspectorBody"), layer, {
     preset: layer ? presetContextFor(layer) : null,
     project, state,
-    onChange: () => { drawStage(); updateBarsLight(); },
+    // 値編集(スライダー/数値)は高頻度。canvas だけ再描画し、重いタイムライン再構築はしない。
+    onChange: () => { drawStage(); },
     onRebuild: () => refresh(),   // 中間点の増減など、パネルの行数が変わる操作で全再構築
     toast: (m) => toast(m),
     onDelete: (id) => deleteLayer(id),
