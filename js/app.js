@@ -60,6 +60,18 @@ function clampInt(v, min, max, def) {
   return Math.max(min, Math.min(max, n));
 }
 
+// プロジェクト尺を、最も長いレイヤーの終端に自動で合わせる
+function fitDuration() {
+  if (project.layers.length === 0) return;
+  const maxEnd = project.layers.reduce((m, l) => Math.max(m, l.end), 0);
+  const d = Math.max(0.5, Math.round(maxEnd * 100) / 100);
+  if (Math.abs(d - project.duration) < 1e-6) return;
+  project.duration = d;
+  const inp = $("duration");
+  if (inp) inp.value = d;
+  if (state.time > d) state.time = d;
+}
+
 // ---- 左: ライブラリ ----
 function buildLibrary() {
   const filter = $("libFilter");
@@ -99,6 +111,7 @@ function addPreset(id) {
   }
   state.activePresetParams.push(...built.params.map((p) => ({ ...p, presetId: id })));
   state.selectedId = built.layers[0].id;
+  fitDuration();
   toast(`「${preset.name}」を追加しました`);
   refresh();
 }
@@ -118,7 +131,10 @@ function presetContextFor(layer) {
 function timelineCtx() {
   return {
     onSelect: (id) => { state.selectedId = id; refresh(); },
-    onChange: () => drawInspectorAndStage(),
+    // バーのドラッグ中など高頻度の更新: 重いインスペクタ再構築はせず、canvasとバーだけ更新
+    onChange: () => { drawStage(); updateBarsLight(); },
+    // ドラッグ確定時: 尺を最長レイヤーに合わせ直す
+    onCommit: () => { fitDuration(); refresh(); },
     onToggleHidden: (id) => {
       const l = project.layers.find((x) => x.id === id);
       if (l) { l.hidden = !l.hidden; refresh(); }
@@ -141,9 +157,8 @@ function timelineCtx() {
     onSeek: (sec) => {
       state.playing = false;
       updatePlayButton();
+      // 右パネルの作り直しはせず、canvas と再生位置表示だけ更新(クリックのラグ解消)
       seekTo(sec);
-      // 再生位置が変わったら右パネルの現在値表示も更新
-      drawInspectorAndStage();
     },
   };
 }
@@ -326,6 +341,7 @@ function deleteLayer(id) {
   project.layers = project.layers.filter((l) => l.id !== id);
   state.activePresetParams = state.activePresetParams.filter((p) => p.layer !== id);
   if (state.selectedId === id) state.selectedId = project.layers[0]?.id || null;
+  fitDuration();
   toast("アイテムを削除しました");
   refresh();
 }
