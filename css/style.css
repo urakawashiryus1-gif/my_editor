@@ -361,8 +361,10 @@ input[type="range"].val-slider::-moz-range-thumb {
   background: var(--accent); border: 2px solid #0b0e14; cursor: grab;
 }
 
-/* ◆ボタン(アニメ有効化) */
+/* アニメ有効/無効トグル(◇=無効, ◆=有効) */
 .mp-diamond { color: var(--accent); }
+.anim-toggle { color: var(--muted); min-width: 28px; }
+.anim-toggle.on { color: var(--accent); border-color: var(--accent); }
 
 /* 有効化済みステータスの中間点ブロック */
 .kv-point { border-top: 1px dashed var(--border); padding-top: 5px; margin-top: 5px; }
