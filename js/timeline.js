@@ -152,16 +152,22 @@ function setupDrag(bar, hL, hR, track, layer, project, ctx) {
     const delta = ((e.clientX - startX) / rect.width) * dur;
     if (mode === "move") {
       const len = origEnd - origStart;
-      let ns = Math.max(0, Math.min(dur - len, origStart + delta));
+      let ns = Math.max(0, origStart + delta); // 末尾は尺に合わせて伸ばせる
       layer.start = ns; layer.end = ns + len;
     } else if (mode === "left") {
       layer.start = Math.max(0, Math.min(layer.end - 0.1, origStart + delta));
     } else if (mode === "right") {
-      layer.end = Math.min(dur, Math.max(layer.start + 0.1, origEnd + delta));
+      // 現在の尺を超えて伸ばせる(確定時に尺が追従する)
+      layer.end = Math.max(layer.start + 0.1, origEnd + delta);
     }
     ctx.onChange();
   };
-  const up = () => { mode = null; document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); };
+  const up = () => {
+    mode = null;
+    document.removeEventListener("mousemove", move);
+    document.removeEventListener("mouseup", up);
+    ctx.onCommit && ctx.onCommit();
+  };
   bar.addEventListener("mousedown", down("move"));
   hL.addEventListener("mousedown", down("left"));
   hR.addEventListener("mousedown", down("right"));

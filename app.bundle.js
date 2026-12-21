@@ -1050,6 +1050,10 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function line(ctx, x0, y0, x1, y1) {
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+}
+
 function mulberry32(seed) {
   let a = seed >>> 0;
   return function () {
@@ -1092,30 +1096,59 @@ const drawers = {
   },
 
   text(ctx, layer, time, g) {
+    const P = layer.props;
     const p = (k) => evalProp(layer, k, time);
     const size = p("fontSize");
     const reveal = p("reveal");
-    const text = layer.props.text || "";
+    const text = P.text || "";
     const lines = text.split("\n");
-    ctx.font = `${layer.props.bold ? "bold " : ""}${size}px ${layer.props.font || "sans-serif"}`;
-    ctx.fillStyle = layer.props.color || "#ffffff";
-    ctx.textAlign = layer.props.align || "center";
+    const weight = P.bold ? "bold " : "";
+    const style = P.italic ? "italic " : "";
+    ctx.font = `${style}${weight}${size}px ${P.font || "sans-serif"}`;
+    ctx.fillStyle = P.color || "#ffffff";
     ctx.textBaseline = "middle";
-    const lineH = size * (layer.props.lineHeight || 1.4);
+    const align = P.align || "center"; // left/center/right
+    ctx.textAlign = "left"; // 自前で配置するので left 固定
+    const lineH = size * (P.lineHeight || 1.4);
+    const spacing = P.letterSpacing || 0; // 文字間隔(px)
+    const strokeOn = P.strokeColor && (P.strokeWidth || 0) > 0;
+
     const totalChars = text.replace(/\n/g, "").length || 1;
-    let shown = Math.round(totalChars * (reveal == null ? 1 : reveal));
+    const shown = Math.round(totalChars * (reveal == null ? 1 : reveal));
     let count = 0;
     const startY = -((lines.length - 1) * lineH) / 2;
+
+    // 1行の表示幅(文字間隔込み)
+    const lineWidth = (chars) => {
+      let w = 0;
+      for (const ch of chars) w += ctx.measureText(ch).width + spacing;
+      return Math.max(0, w - spacing);
+    };
+
     for (let i = 0; i < lines.length; i++) {
       let out = "";
       for (const ch of lines[i]) if (count < shown) { out += ch; count++; }
-      if (out) {
-        if (layer.props.strokeColor && (layer.props.strokeWidth || 0) > 0) {
-          ctx.lineWidth = layer.props.strokeWidth;
-          ctx.strokeStyle = layer.props.strokeColor;
-          ctx.strokeText(out, 0, startY + i * lineH);
+      if (!out) continue;
+      const y = startY + i * lineH;
+      const w = lineWidth(out);
+      let x = align === "center" ? -w / 2 : align === "right" ? -w : 0;
+      // 文字ごとに描く(文字間隔対応)
+      for (const ch of out) {
+        if (strokeOn) {
+          ctx.lineWidth = P.strokeWidth;
+          ctx.strokeStyle = P.strokeColor;
+          ctx.strokeText(ch, x, y);
         }
-        ctx.fillText(out, 0, startY + i * lineH);
+        ctx.fillText(ch, x, y);
+        x += ctx.measureText(ch).width + spacing;
+      }
+      // 下線 / 打ち消し線
+      if (P.underline || P.strikethrough) {
+        const x0 = align === "center" ? -w / 2 : align === "right" ? -w : 0;
+        ctx.strokeStyle = P.color || "#ffffff";
+        ctx.lineWidth = Math.max(1, size / 16);
+        if (P.underline) line(ctx, x0, y + size * 0.42, x0 + w, y + size * 0.42);
+        if (P.strikethrough) line(ctx, x0, y, x0 + w, y);
       }
     }
   },
@@ -1459,6 +1492,36 @@ function layer(opts) {
     effects: [],
   };
 }
+
+// テキスト素材の標準プロパティ(YMM4のテキスト項目に相当)
+function textProps(overrides = {}) {
+  return Object.assign({
+    text: "テキスト", fontSize: 48, color: "#ffffff",
+    font: "sans-serif", align: "center", lineHeight: 1.4, letterSpacing: 0,
+    bold: false, italic: false, underline: false, strikethrough: false,
+    strokeWidth: 0, strokeColor: "#000000",
+  }, overrides);
+}
+// テキスト素材の標準パラメータ(右パネルに出す編集項目)
+function textParams(id) {
+  return [
+    { layer: id, prop: "text", label: "本文", type: "textarea" },
+    { layer: id, prop: "fontSize", label: "文字サイズ", type: "number", min: 4, max: 400 },
+    { layer: id, prop: "font", label: "フォント", type: "select",
+      options: [["sans-serif","ゴシック"],["serif","明朝"],["monospace","等幅"]] },
+    { layer: id, prop: "align", label: "文字揃え", type: "select",
+      options: [["center","中央"],["left","左"],["right","右"]] },
+    { layer: id, prop: "lineHeight", label: "行の高さ(倍)", type: "number", min: 0.5, max: 4, step: 0.1 },
+    { layer: id, prop: "letterSpacing", label: "文字間隔(px)", type: "number", min: -20, max: 100, step: 1 },
+    { layer: id, prop: "bold", label: "太字", type: "checkbox" },
+    { layer: id, prop: "italic", label: "斜体", type: "checkbox" },
+    { layer: id, prop: "underline", label: "下線", type: "checkbox" },
+    { layer: id, prop: "strikethrough", label: "打ち消し線", type: "checkbox" },
+    { layer: id, prop: "color", label: "文字色", type: "color" },
+    { layer: id, prop: "strokeWidth", label: "縁取りの太さ", type: "number", min: 0, max: 40 },
+    { layer: id, prop: "strokeColor", label: "縁取りの色", type: "color" },
+  ];
+}
 const PRESETS = [
   // 1) 合成: 枠が回転しながら出現 → その後テキスト出現
   {
@@ -1478,8 +1541,8 @@ const PRESETS = [
       });
       const txt = layer({
         name: "テキスト", type: "text", start: 0, end: 3, row: 1, color: "#8aa0ff",
-        props: { fontSize: 30, color: "#ffffff", align: "center", bold: true,
-          text: "今回の目標\n① 構成を固める\n② 実装して公開" },
+        props: textProps({ fontSize: 30, bold: true,
+          text: "今回の目標\n① 構成を固める\n② 実装して公開" }),
         tracks: [
           { prop: "reveal", keys: [{ t: 0.45, v: 0 }, { t: 0.9, v: 1 }] },
         ],
@@ -1488,9 +1551,7 @@ const PRESETS = [
         layers: [frame, txt],
         params: [
           { layer: frame.id, prop: "strokeColor", label: "枠の色", type: "color" },
-          { layer: txt.id, prop: "text", label: "本文", type: "textarea" },
-          { layer: txt.id, prop: "fontSize", label: "文字サイズ", type: "number", min: 8, max: 120 },
-          { layer: txt.id, prop: "color", label: "文字色", type: "color" },
+          ...textParams(txt.id),
         ],
       };
     },
@@ -1617,16 +1678,14 @@ const PRESETS = [
       });
       const txt = layer({
         name: "軌跡テキスト", type: "text", start: 0, end: 3, row: 0, color: "#8aa0ff",
-        props: { fontSize: 48, color: "#ffffff", bold: true, align: "center", text: "APPEAR" },
+        props: textProps({ fontSize: 48, bold: true, text: "APPEAR" }),
         tracks: [{ prop: "reveal", keys: [{ t: 0.5, v: 0 }, { t: 0.85, v: 1 }] }],
       });
       return {
         layers: [box, txt],
         params: [
           { layer: box.id, prop: "color", label: "四角形の色", type: "color" },
-          { layer: txt.id, prop: "text", label: "出現テキスト", type: "text" },
-          { layer: txt.id, prop: "fontSize", label: "文字サイズ", type: "number", min: 8, max: 160 },
-          { layer: txt.id, prop: "color", label: "文字色", type: "color" },
+          ...textParams(txt.id),
         ],
       };
     },
@@ -1690,25 +1749,11 @@ const PRESETS = [
     build() {
       const txt = layer({
         name: "テキスト", type: "text", start: 0, end: 4, row: 0, color: "#8aa0ff",
-        props: { fontSize: 48, color: "#ffffff", bold: false, align: "center",
-          font: "sans-serif", lineHeight: 1.4, strokeWidth: 0, strokeColor: "#000000",
-          text: "テキスト" },
+        props: textProps(),
       });
       return {
         layers: [txt],
-        params: [
-          { layer: txt.id, prop: "text", label: "本文", type: "textarea" },
-          { layer: txt.id, prop: "fontSize", label: "文字サイズ", type: "number", min: 8, max: 400 },
-          { layer: txt.id, prop: "font", label: "フォント", type: "select",
-            options: [["sans-serif","ゴシック"],["serif","明朝"],["monospace","等幅"]] },
-          { layer: txt.id, prop: "align", label: "文字揃え", type: "select",
-            options: [["center","中央"],["left","左"],["right","右"]] },
-          { layer: txt.id, prop: "lineHeight", label: "行の高さ", type: "number", min: 0.5, max: 4, step: 0.1 },
-          { layer: txt.id, prop: "bold", label: "太字", type: "checkbox" },
-          { layer: txt.id, prop: "color", label: "文字色", type: "color" },
-          { layer: txt.id, prop: "strokeWidth", label: "縁取りの太さ", type: "number", min: 0, max: 40 },
-          { layer: txt.id, prop: "strokeColor", label: "縁取りの色", type: "color" },
-        ],
+        params: textParams(txt.id),
       };
     },
   },
@@ -2430,16 +2475,22 @@ function setupDrag(bar, hL, hR, track, layer, project, ctx) {
     const delta = ((e.clientX - startX) / rect.width) * dur;
     if (mode === "move") {
       const len = origEnd - origStart;
-      let ns = Math.max(0, Math.min(dur - len, origStart + delta));
+      let ns = Math.max(0, origStart + delta); // 末尾は尺に合わせて伸ばせる
       layer.start = ns; layer.end = ns + len;
     } else if (mode === "left") {
       layer.start = Math.max(0, Math.min(layer.end - 0.1, origStart + delta));
     } else if (mode === "right") {
-      layer.end = Math.min(dur, Math.max(layer.start + 0.1, origEnd + delta));
+      // 現在の尺を超えて伸ばせる(確定時に尺が追従する)
+      layer.end = Math.max(layer.start + 0.1, origEnd + delta);
     }
     ctx.onChange();
   };
-  const up = () => { mode = null; document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); };
+  const up = () => {
+    mode = null;
+    document.removeEventListener("mousemove", move);
+    document.removeEventListener("mouseup", up);
+    ctx.onCommit && ctx.onCommit();
+  };
   bar.addEventListener("mousedown", down("move"));
   hL.addEventListener("mousedown", down("left"));
   hR.addEventListener("mousedown", down("right"));
@@ -2526,6 +2577,18 @@ function clampInt(v, min, max, def) {
   return Math.max(min, Math.min(max, n));
 }
 
+// プロジェクト尺を、最も長いレイヤーの終端に自動で合わせる
+function fitDuration() {
+  if (project.layers.length === 0) return;
+  const maxEnd = project.layers.reduce((m, l) => Math.max(m, l.end), 0);
+  const d = Math.max(0.5, Math.round(maxEnd * 100) / 100);
+  if (Math.abs(d - project.duration) < 1e-6) return;
+  project.duration = d;
+  const inp = $("duration");
+  if (inp) inp.value = d;
+  if (state.time > d) state.time = d;
+}
+
 // ---- 左: ライブラリ ----
 function buildLibrary() {
   const filter = $("libFilter");
@@ -2565,6 +2628,7 @@ function addPreset(id) {
   }
   state.activePresetParams.push(...built.params.map((p) => ({ ...p, presetId: id })));
   state.selectedId = built.layers[0].id;
+  fitDuration();
   toast(`「${preset.name}」を追加しました`);
   refresh();
 }
@@ -2584,7 +2648,10 @@ function presetContextFor(layer) {
 function timelineCtx() {
   return {
     onSelect: (id) => { state.selectedId = id; refresh(); },
-    onChange: () => drawInspectorAndStage(),
+    // バーのドラッグ中など高頻度の更新: 重いインスペクタ再構築はせず、canvasとバーだけ更新
+    onChange: () => { drawStage(); updateBarsLight(); },
+    // ドラッグ確定時: 尺を最長レイヤーに合わせ直す
+    onCommit: () => { fitDuration(); refresh(); },
     onToggleHidden: (id) => {
       const l = project.layers.find((x) => x.id === id);
       if (l) { l.hidden = !l.hidden; refresh(); }
@@ -2607,9 +2674,8 @@ function timelineCtx() {
     onSeek: (sec) => {
       state.playing = false;
       updatePlayButton();
+      // 右パネルの作り直しはせず、canvas と再生位置表示だけ更新(クリックのラグ解消)
       seekTo(sec);
-      // 再生位置が変わったら右パネルの現在値表示も更新
-      drawInspectorAndStage();
     },
   };
 }
@@ -2792,6 +2858,7 @@ function deleteLayer(id) {
   project.layers = project.layers.filter((l) => l.id !== id);
   state.activePresetParams = state.activePresetParams.filter((p) => p.layer !== id);
   if (state.selectedId === id) state.selectedId = project.layers[0]?.id || null;
+  fitDuration();
   toast("アイテムを削除しました");
   refresh();
 }

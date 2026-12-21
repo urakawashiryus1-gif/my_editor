@@ -19,9 +19,14 @@ function makeCtx() {
     scale: (x, y) => log.push(["scale", x, y]),
     clearRect: noop, fillRect: noop, strokeRect: noop,
     beginPath: noop, moveTo: noop, lineTo: noop, arc: noop, arcTo: noop,
-    quadraticCurveTo: noop, closePath: noop, fill: noop, stroke: noop, clip: noop,
+    quadraticCurveTo: noop, closePath: noop, fill: noop, stroke: noop, clip: noop, rect: noop,
+    ellipse: noop,
     fillText: noop, strokeText: noop, drawImage: noop,
+    measureText: (s) => ({ width: (s ? s.length : 0) * 10 }),
+    setTransform: noop, getImageData: () => ({ data: new Uint8ClampedArray(4) }),
     createLinearGradient: () => ({ addColorStop: noop }),
+    set imageSmoothingEnabled(v) {}, get imageSmoothingEnabled() { return true; },
+    set filter(v) {}, get filter() { return "none"; },
     set globalAlpha(v) { log.push(["alpha", v]); },
     get globalAlpha() { return 1; },
     set globalCompositeOperation(v) { log.push(["blend", v]); },
@@ -76,6 +81,30 @@ ok(hasScale, "拡大率ステータスで scale が呼ばれる");
 // row 順で描画されること: save の回数 = 背景除く可視レイヤー数ぶん drawLayer が走る
 const saves = c1._log.filter((x) => x[0] === "save").length;
 ok(saves >= project.layers.length, `drawLayer が全可視レイヤーで実行(save>=${project.layers.length})`);
+
+// ---- エフェクトパイプラインが例外無く走るか(オフスクリーン経由) ----
+// Node 用に最小の canvas ファクトリを document に生やす
+globalThis.document = {
+  createElement: (tag) => {
+    if (tag !== "canvas") return {};
+    return { width: 0, height: 0, getContext: () => makeCtx() };
+  },
+};
+try {
+  const built2 = getPreset("basic-rect").build();
+  const layer = built2.layers[0];
+  layer.row = 0;
+  layer.effects = [
+    { type: "outline", params: { color: "#fff", size: 4 }, anim: {} },
+    { type: "shadow", params: { color: "#000", angle: 135, distance: 10, blur: 6, opacity: 70 }, anim: {} },
+  ];
+  const proj2 = { width: 640, height: 360, fps: 30, duration: 4, bg: "#000", layers: [layer] };
+  const cf = makeCtx();
+  renderFrame(cf, proj2, 1.0, {});
+  ok(true, "エフェクト付きレイヤーの描画が例外無く完了");
+} catch (e) {
+  ok(false, "エフェクト描画で例外: " + e.message);
+}
 
 console.log(fail === 0 ? "\nRENDER OK" : `\n${fail} FAILED`);
 process.exit(fail === 0 ? 0 : 1);

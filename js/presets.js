@@ -94,6 +94,36 @@ function layer(opts) {
   };
 }
 
+// テキスト素材の標準プロパティ(YMM4のテキスト項目に相当)
+function textProps(overrides = {}) {
+  return Object.assign({
+    text: "テキスト", fontSize: 48, color: "#ffffff",
+    font: "sans-serif", align: "center", lineHeight: 1.4, letterSpacing: 0,
+    bold: false, italic: false, underline: false, strikethrough: false,
+    strokeWidth: 0, strokeColor: "#000000",
+  }, overrides);
+}
+// テキスト素材の標準パラメータ(右パネルに出す編集項目)
+function textParams(id) {
+  return [
+    { layer: id, prop: "text", label: "本文", type: "textarea" },
+    { layer: id, prop: "fontSize", label: "文字サイズ", type: "number", min: 4, max: 400 },
+    { layer: id, prop: "font", label: "フォント", type: "select",
+      options: [["sans-serif","ゴシック"],["serif","明朝"],["monospace","等幅"]] },
+    { layer: id, prop: "align", label: "文字揃え", type: "select",
+      options: [["center","中央"],["left","左"],["right","右"]] },
+    { layer: id, prop: "lineHeight", label: "行の高さ(倍)", type: "number", min: 0.5, max: 4, step: 0.1 },
+    { layer: id, prop: "letterSpacing", label: "文字間隔(px)", type: "number", min: -20, max: 100, step: 1 },
+    { layer: id, prop: "bold", label: "太字", type: "checkbox" },
+    { layer: id, prop: "italic", label: "斜体", type: "checkbox" },
+    { layer: id, prop: "underline", label: "下線", type: "checkbox" },
+    { layer: id, prop: "strikethrough", label: "打ち消し線", type: "checkbox" },
+    { layer: id, prop: "color", label: "文字色", type: "color" },
+    { layer: id, prop: "strokeWidth", label: "縁取りの太さ", type: "number", min: 0, max: 40 },
+    { layer: id, prop: "strokeColor", label: "縁取りの色", type: "color" },
+  ];
+}
+
 export const PRESETS = [
   // 1) 合成: 枠が回転しながら出現 → その後テキスト出現
   {
@@ -113,8 +143,8 @@ export const PRESETS = [
       });
       const txt = layer({
         name: "テキスト", type: "text", start: 0, end: 3, row: 1, color: "#8aa0ff",
-        props: { fontSize: 30, color: "#ffffff", align: "center", bold: true,
-          text: "今回の目標\n① 構成を固める\n② 実装して公開" },
+        props: textProps({ fontSize: 30, bold: true,
+          text: "今回の目標\n① 構成を固める\n② 実装して公開" }),
         tracks: [
           { prop: "reveal", keys: [{ t: 0.45, v: 0 }, { t: 0.9, v: 1 }] },
         ],
@@ -123,9 +153,7 @@ export const PRESETS = [
         layers: [frame, txt],
         params: [
           { layer: frame.id, prop: "strokeColor", label: "枠の色", type: "color" },
-          { layer: txt.id, prop: "text", label: "本文", type: "textarea" },
-          { layer: txt.id, prop: "fontSize", label: "文字サイズ", type: "number", min: 8, max: 120 },
-          { layer: txt.id, prop: "color", label: "文字色", type: "color" },
+          ...textParams(txt.id),
         ],
       };
     },
@@ -252,16 +280,14 @@ export const PRESETS = [
       });
       const txt = layer({
         name: "軌跡テキスト", type: "text", start: 0, end: 3, row: 0, color: "#8aa0ff",
-        props: { fontSize: 48, color: "#ffffff", bold: true, align: "center", text: "APPEAR" },
+        props: textProps({ fontSize: 48, bold: true, text: "APPEAR" }),
         tracks: [{ prop: "reveal", keys: [{ t: 0.5, v: 0 }, { t: 0.85, v: 1 }] }],
       });
       return {
         layers: [box, txt],
         params: [
           { layer: box.id, prop: "color", label: "四角形の色", type: "color" },
-          { layer: txt.id, prop: "text", label: "出現テキスト", type: "text" },
-          { layer: txt.id, prop: "fontSize", label: "文字サイズ", type: "number", min: 8, max: 160 },
-          { layer: txt.id, prop: "color", label: "文字色", type: "color" },
+          ...textParams(txt.id),
         ],
       };
     },
@@ -325,25 +351,11 @@ export const PRESETS = [
     build() {
       const txt = layer({
         name: "テキスト", type: "text", start: 0, end: 4, row: 0, color: "#8aa0ff",
-        props: { fontSize: 48, color: "#ffffff", bold: false, align: "center",
-          font: "sans-serif", lineHeight: 1.4, strokeWidth: 0, strokeColor: "#000000",
-          text: "テキスト" },
+        props: textProps(),
       });
       return {
         layers: [txt],
-        params: [
-          { layer: txt.id, prop: "text", label: "本文", type: "textarea" },
-          { layer: txt.id, prop: "fontSize", label: "文字サイズ", type: "number", min: 8, max: 400 },
-          { layer: txt.id, prop: "font", label: "フォント", type: "select",
-            options: [["sans-serif","ゴシック"],["serif","明朝"],["monospace","等幅"]] },
-          { layer: txt.id, prop: "align", label: "文字揃え", type: "select",
-            options: [["center","中央"],["left","左"],["right","右"]] },
-          { layer: txt.id, prop: "lineHeight", label: "行の高さ", type: "number", min: 0.5, max: 4, step: 0.1 },
-          { layer: txt.id, prop: "bold", label: "太字", type: "checkbox" },
-          { layer: txt.id, prop: "color", label: "文字色", type: "color" },
-          { layer: txt.id, prop: "strokeWidth", label: "縁取りの太さ", type: "number", min: 0, max: 40 },
-          { layer: txt.id, prop: "strokeColor", label: "縁取りの色", type: "color" },
-        ],
+        params: textParams(txt.id),
       };
     },
   },

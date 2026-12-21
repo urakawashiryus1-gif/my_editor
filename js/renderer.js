@@ -51,6 +51,10 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function line(ctx, x0, y0, x1, y1) {
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+}
+
 function mulberry32(seed) {
   let a = seed >>> 0;
   return function () {
@@ -93,30 +97,59 @@ const drawers = {
   },
 
   text(ctx, layer, time, g) {
+    const P = layer.props;
     const p = (k) => evalProp(layer, k, time);
     const size = p("fontSize");
     const reveal = p("reveal");
-    const text = layer.props.text || "";
+    const text = P.text || "";
     const lines = text.split("\n");
-    ctx.font = `${layer.props.bold ? "bold " : ""}${size}px ${layer.props.font || "sans-serif"}`;
-    ctx.fillStyle = layer.props.color || "#ffffff";
-    ctx.textAlign = layer.props.align || "center";
+    const weight = P.bold ? "bold " : "";
+    const style = P.italic ? "italic " : "";
+    ctx.font = `${style}${weight}${size}px ${P.font || "sans-serif"}`;
+    ctx.fillStyle = P.color || "#ffffff";
     ctx.textBaseline = "middle";
-    const lineH = size * (layer.props.lineHeight || 1.4);
+    const align = P.align || "center"; // left/center/right
+    ctx.textAlign = "left"; // 自前で配置するので left 固定
+    const lineH = size * (P.lineHeight || 1.4);
+    const spacing = P.letterSpacing || 0; // 文字間隔(px)
+    const strokeOn = P.strokeColor && (P.strokeWidth || 0) > 0;
+
     const totalChars = text.replace(/\n/g, "").length || 1;
-    let shown = Math.round(totalChars * (reveal == null ? 1 : reveal));
+    const shown = Math.round(totalChars * (reveal == null ? 1 : reveal));
     let count = 0;
     const startY = -((lines.length - 1) * lineH) / 2;
+
+    // 1行の表示幅(文字間隔込み)
+    const lineWidth = (chars) => {
+      let w = 0;
+      for (const ch of chars) w += ctx.measureText(ch).width + spacing;
+      return Math.max(0, w - spacing);
+    };
+
     for (let i = 0; i < lines.length; i++) {
       let out = "";
       for (const ch of lines[i]) if (count < shown) { out += ch; count++; }
-      if (out) {
-        if (layer.props.strokeColor && (layer.props.strokeWidth || 0) > 0) {
-          ctx.lineWidth = layer.props.strokeWidth;
-          ctx.strokeStyle = layer.props.strokeColor;
-          ctx.strokeText(out, 0, startY + i * lineH);
+      if (!out) continue;
+      const y = startY + i * lineH;
+      const w = lineWidth(out);
+      let x = align === "center" ? -w / 2 : align === "right" ? -w : 0;
+      // 文字ごとに描く(文字間隔対応)
+      for (const ch of out) {
+        if (strokeOn) {
+          ctx.lineWidth = P.strokeWidth;
+          ctx.strokeStyle = P.strokeColor;
+          ctx.strokeText(ch, x, y);
         }
-        ctx.fillText(out, 0, startY + i * lineH);
+        ctx.fillText(ch, x, y);
+        x += ctx.measureText(ch).width + spacing;
+      }
+      // 下線 / 打ち消し線
+      if (P.underline || P.strikethrough) {
+        const x0 = align === "center" ? -w / 2 : align === "right" ? -w : 0;
+        ctx.strokeStyle = P.color || "#ffffff";
+        ctx.lineWidth = Math.max(1, size / 16);
+        if (P.underline) line(ctx, x0, y + size * 0.42, x0 + w, y + size * 0.42);
+        if (P.strikethrough) line(ctx, x0, y, x0 + w, y);
       }
     }
   },
