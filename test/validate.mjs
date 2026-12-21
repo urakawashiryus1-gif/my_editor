@@ -8,7 +8,7 @@ import { PRESETS, getPreset, CATEGORIES } from "../js/presets.js";
 import { evalStatus, evalStatusValue, defaultStatus, ensureStatus, addMidpoint, removeMidpoint,
   enableStatusAnimation, disableStatusAnimation,
   INTERP_KEYS, INTERPOLATIONS, STATUS_KEYS } from "../js/status.js";
-import { EFFECTS, EFFECT_TYPES, createEffect, evalEffectParams } from "../js/effects.js";
+import { EFFECTS, EFFECT_TYPES, createEffect, evalEffectParams, collectMotion, hasPixelEffects } from "../js/effects.js";
 import { writeFileSync } from "node:fs";
 
 let fail = 0;
@@ -106,6 +106,37 @@ e2.anim.amount = { values: [0, 20], interps: [null, "linear"], enabled: true };
 ok(Math.abs(evalEffectParams(e2, L2, 1).amount - 10) < 0.01, "anim有り: ローカル0.5で中間値10");
 ok(evalEffectParams(e2, L2, 0).amount === 0, "anim有り: 始点0");
 ok(evalEffectParams(e2, L2, 2).amount === 20, "anim有り: 終点20");
+
+// ---- モーション系エフェクト ----
+console.log("effects (motion):");
+const motionTypes = ["repeatMove","repeatRotate","randomMove","randomRotate","flyIn","flyOut","center","blink","zoomIn","charReveal"];
+ok(motionTypes.every((t) => EFFECTS[t] && EFFECTS[t].motion && EFFECTS[t].transform), "モーション10種が transform を持つ");
+ok(!EFFECTS.outline.motion && !!EFFECTS.outline.apply, "縁取りはピクセル系(apply)");
+// 反復移動: 周期1秒・振幅60・単振動 → time=0.25で+X方向にほぼ最大
+const LM = ensureStatus({ start: 0, end: 4, midpoints: [0], status: defaultStatus(0, 0),
+  effects: [ { type: "repeatMove", params: { angle: 0, amp: 60, period: 1, method: "sine" }, anim: {} } ] });
+const m025 = collectMotion(LM, 0.25, { width: 1280, height: 720 }, {});
+ok(Math.abs(m025.dx - 60) < 1 && Math.abs(m025.dy) < 1, "反復移動: 1/4周期で+X最大付近");
+const m0 = collectMotion(LM, 0.0, { width: 1280, height: 720 }, {});
+ok(Math.abs(m0.dx) < 1, "反復移動: t=0で変位ほぼ0");
+// hasPixelEffects: motionだけなら false
+ok(hasPixelEffects(LM) === false, "モーションのみは hasPixelEffects=false(直描き)");
+const LP = { effects: [ { type: "blur", params: { amount: 3 }, anim: {} } ] };
+ok(hasPixelEffects(LP) === true, "ぼかしは hasPixelEffects=true");
+// flyIn: 登場完了後(duration超)は変位0
+const LF2 = { start: 0, end: 4, midpoints: [0], status: defaultStatus(0,0),
+  effects: [ { type: "flyIn", params: { dir: "left", duration: 0.6, ease: "linear" }, anim: {} } ] };
+ensureStatus(LF2);
+const fin = collectMotion(LF2, 1.0, { width: 1280, height: 720 }, {});
+ok(Math.abs(fin.dx) < 1, "画面外から登場: 完了後は定位置");
+const mid2 = collectMotion(LF2, 0.0, { width: 1280, height: 720 }, {});
+ok(mid2.dx < -100, "画面外から登場: t=0は左に大きくオフセット");
+// charReveal: 時間で文字数が増える
+const LC = { start: 0, end: 4, midpoints: [0], status: defaultStatus(0,0),
+  effects: [ { type: "charReveal", params: { perChar: 0.1, start: 0 }, anim: {} } ] };
+ensureStatus(LC);
+ok(collectMotion(LC, 0.0, {width:100,height:100}, {}).charCount === 0, "一文字登場: t=0で0文字");
+ok(Math.abs(collectMotion(LC, 0.5, {width:100,height:100}, {}).charCount - 5) < 0.5, "一文字登場: 0.5sで約5文字");
 
 // ---- easing ----
 console.log("easing:");

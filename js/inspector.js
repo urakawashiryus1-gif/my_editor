@@ -173,7 +173,11 @@ function renderEffects(parent, layer, local, ctx) {
   const addRow = el("div", { class: "fx-add" });
   const sel = el("select", { class: "fx-add-sel" });
   sel.appendChild(opt("", "＋ エフェクトを追加…"));
-  for (const t of EFFECT_TYPES) sel.appendChild(opt(t, EFFECTS[t].label));
+  for (const t of EFFECT_TYPES) {
+    const def = EFFECTS[t];
+    if (def.textOnly && layer.type !== "text") continue; // テキスト専用はテキストにだけ出す
+    sel.appendChild(opt(t, def.label));
+  }
   sel.onchange = () => {
     if (!sel.value) return;
     const eff = createEffect(sel.value);
@@ -228,6 +232,16 @@ function renderEffectParam(parent, layer, eff, pr, local, ctx) {
     const inp = el("input", { type: "color", value: normColor(eff.params[pr.key]) });
     inp.oninput = () => { eff.params[pr.key] = inp.value; ctx.onChange(); };
     head.appendChild(inp);
+    row.appendChild(head);
+    parent.appendChild(row);
+    return;
+  }
+
+  if (pr.type === "select") {
+    const s = el("select");
+    for (const [v, l] of (pr.options || [])) { const o = opt(v, l); if ((eff.params[pr.key] ?? (pr.options[0] && pr.options[0][0])) === v) o.selected = true; s.appendChild(o); }
+    s.onchange = () => { eff.params[pr.key] = s.value; ctx.onChange(); };
+    head.appendChild(s);
     row.appendChild(head);
     parent.appendChild(row);
     return;
