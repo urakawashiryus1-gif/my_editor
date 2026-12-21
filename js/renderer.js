@@ -11,7 +11,7 @@
 
 import { applyEasing, lerp } from "./easing.js";
 import { evalStatus, localProgress } from "./status.js";
-import { applyEffects } from "./effects.js";
+import { applyEffects, hasPixelEffects, collectMotion } from "./effects.js";
 
 // 素材固有プロパティ(tracks=従来キーフレーム)の評価。常設ステータスとは別系統。
 export function evalProp(layer, prop, time) {
@@ -115,7 +115,10 @@ const drawers = {
     const strokeOn = P.strokeColor && (P.strokeWidth || 0) > 0;
 
     const totalChars = text.replace(/\n/g, "").length || 1;
-    const shown = Math.round(totalChars * (reveal == null ? 1 : reveal));
+    // 一文字ずつ登場エフェクト(_charCount)があれば優先、無ければ reveal(0..1)
+    let shown;
+    if (layer._charCount != null) shown = Math.max(0, Math.min(totalChars, Math.floor(layer._charCount)));
+    else shown = Math.round(totalChars * (reveal == null ? 1 : reveal));
     let count = 0;
     const startY = -((lines.length - 1) * lineH) / 2;
 
@@ -321,45 +324,57 @@ const BLEND_MAP = {
   multiply: "multiply", overlay: "overlay", lighten: "lighten", darken: "darken",
 };
 
-// レイヤーの「中身」を、常設ステータスの変形を適用して描く(エフェクト前の素の絵)
-function paintLayerContent(ctx, layer, time, g, st) {
+// レイヤーの「中身」を、常設ステータス+モーションを適用して描く(ピクセルエフェクト前の素の絵)
+function paintLayerContent(ctx, layer, time, g, st, motion) {
   const fn = drawers[layer.type];
   if (!fn) return;
+  const m = motion || {};
   ctx.save();
-  ctx.translate(g.width / 2 + st.x, g.height / 2 + st.y);
-  ctx.rotate(st.angle);
-  const sx = st.scale * st.aspect * (st.flipH ? -1 : 1);
-  const sy = st.scale;
+  // 位置 = 画面中心 + ステータスX/Y + モーションのdx/dy
+  const px = g.width / 2 + st.x + (m.dx || 0);
+  const py = g.height / 2 + st.y + (m.dy || 0);
+  ctx.translate(px, py);
+  // 中心(ピボット)オフセット: 回転/拡大の基準をずらす
+  const pivX = m.pivotX || 0, pivY = m.pivotY || 0;
+  ctx.translate(pivX, pivY);
+  ctx.rotate(st.angle + ((m.dAngleDeg || 0) * Math.PI) / 180);
+  const smul = m.scaleMul != null ? m.scaleMul : 1;
+  const sx = st.scale * st.aspect * smul * (st.flipH ? -1 : 1);
+  const sy = st.scale * smul;
   ctx.scale(sx, sy);
+  ctx.translate(-pivX, -pivY);
+  // 一文字ずつ登場: text ドロワーが参照する一時フィールド
+  layer._charCount = (m.charCount != null) ? m.charCount : null;
   fn(ctx, layer, time, g);
+  layer._charCount = null;
   ctx.restore();
 }
 
-// レイヤー1枚を描画(エフェクトがあればオフスクリーン経由で加工)
+// レイヤー1枚を描画(ピクセルエフェクトがあればオフスクリーン経由で加工)
 function drawLayer(ctx, layer, time, g) {
   const fn = drawers[layer.type];
   if (!fn) return;
   const st = evalStatus(layer, time);
-  const alpha = Math.min(1, Math.max(0, st.opacity));
+  const motion = collectMotion(layer, time, g, st);
+  const alpha = Math.min(1, Math.max(0, st.opacity * (motion.opacityMul != null ? motion.opacityMul : 1)));
   const blend = BLEND_MAP[layer.blend] || "source-over";
 
-  const hasEffects = Array.isArray(layer.effects) && layer.effects.length > 0;
-  if (!hasEffects) {
-    // 速い直描き
+  if (!hasPixelEffects(layer)) {
+    // ピクセル加工なし: 直描き(モーションは適用)
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.globalCompositeOperation = blend;
-    paintLayerContent(ctx, layer, time, g, st);
+    paintLayerContent(ctx, layer, time, g, st, motion);
     ctx.restore();
     return;
   }
 
-  // エフェクトあり: オフスクリーンに素の絵を描き、エフェクトを順に適用して合成
+  // ピクセルエフェクトあり: オフスクリーンに素の絵(モーション込み)を描き、加工して合成
   const off = g.getScratch(g.width, g.height);
   const octx = off.getContext("2d");
   octx.setTransform(1, 0, 0, 1, 0, 0);
   octx.clearRect(0, 0, off.width, off.height);
-  paintLayerContent(octx, layer, time, g, st);
+  paintLayerContent(octx, layer, time, g, st, motion);
   const result = applyEffects(off, layer, time, g);
   ctx.save();
   ctx.globalAlpha = alpha;

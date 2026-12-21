@@ -106,5 +106,20 @@ try {
   ok(false, "エフェクト描画で例外: " + e.message);
 }
 
+// モーション(反復移動)が translate を動かすこと
+try {
+  const b3 = getPreset("basic-rect").build();
+  const lay = b3.layers[0]; lay.row = 0;
+  lay.effects = [{ type: "repeatMove", params: { angle: 0, amp: 100, period: 1, method: "sine" }, anim: {} }];
+  const proj3 = { width: 640, height: 360, fps: 30, duration: 4, bg: "#000", layers: [lay] };
+  const ca = makeCtx(); renderFrame(ca, proj3, 0.0, {});   // 変位0
+  const cb = makeCtx(); renderFrame(cb, proj3, 0.25, {});  // +X最大付近
+  const xa = ca._log.find((x) => x[0] === "translate")[1];
+  const xb = cb._log.find((x) => x[0] === "translate")[1];
+  ok(Math.abs(xb - xa - 100) < 2, "反復移動エフェクトで translate が+100px動く");
+} catch (e) {
+  ok(false, "モーション描画で例外: " + e.message);
+}
+
 console.log(fail === 0 ? "\nRENDER OK" : `\n${fail} FAILED`);
 process.exit(fail === 0 ? 0 : 1);
