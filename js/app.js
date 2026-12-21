@@ -4,6 +4,7 @@ import { PRESETS, CATEGORIES, getPreset } from "./presets.js";
 import { renderInspector } from "./inspector.js";
 import { renderTimeline, updatePlayhead } from "./timeline.js";
 import { addMidpoint, removeMidpoint } from "./status.js";
+import { History } from "./history.js";
 import { GIFEncoder } from "./gif-encoder.js";
 import { ZipBuilder } from "./zip.js";
 
@@ -14,6 +15,40 @@ const project = {
 };
 const resources = { images: {} };    // key -> HTMLImageElement
 const state = { time: 0, playing: false, selectedId: null, activePresetParams: [], filter: "all" };
+
+// ---- Undo/Redo ----
+const history = new History(60);
+// 編集内容のスナップショット(再生位置 state.time は含めない)
+function snapshot() {
+  return {
+    layers: project.layers,
+    duration: project.duration,
+    activePresetParams: state.activePresetParams,
+    selectedId: state.selectedId,
+  };
+}
+// 編集を履歴に記録(構造変化や入力確定時に呼ぶ)
+function commitHistory() { history.commit(snapshot); }
+// スナップショットをプロジェクトへ復元
+function restoreSnapshot(s) {
+  project.layers = s.layers;
+  project.duration = s.duration;
+  state.activePresetParams = s.activePresetParams;
+  state.selectedId = s.selectedId;
+  const inp = $("duration"); if (inp) inp.value = project.duration;
+  if (state.time > project.duration) state.time = project.duration;
+  refresh();
+}
+function doUndo() {
+  const s = history.undo();
+  if (!s) { toast("これ以上戻せません"); return; }
+  restoreSnapshot(s); toast("元に戻しました");
+}
+function doRedo() {
+  const s = history.redo();
+  if (!s) { toast("やり直せる操作がありません"); return; }
+  restoreSnapshot(s); toast("やり直しました");
+}
 
 const $ = (id) => document.getElementById(id);
 const stage = $("stage");
@@ -27,8 +62,10 @@ function init() {
   wireTransport();
   wireKeyboard();
   wireAutoSelect();
+  wireHistory();
   // 初期プリセットを1つ置いておく
   addPreset("rotate-frame-text");
+  commitHistory(); // 初期状態を履歴の起点に
   refresh();
   loop();
 }
@@ -117,6 +154,7 @@ function addPreset(id) {
   state.selectedId = built.layers[0].id;
   fitDuration();
   toast(`「${preset.name}」を追加しました`);
+  commitHistory();
   refresh();
 }
 
@@ -142,11 +180,11 @@ function timelineCtx() {
     onChange: () => { drawStage(); updateBarsLight(); },
     // ドラッグ中(高頻度): canvasだけ再描画。タイムライン/インスペクタは作り直さない。
     onDrag: () => { drawStage(); },
-    // ドラッグ確定時: 尺を最長レイヤーに合わせ直してから全再描画
-    onCommit: () => { fitDuration(); refresh(); },
+    // ドラッグ確定時: 尺を最長レイヤーに合わせ直してから全再描画+履歴
+    onCommit: () => { fitDuration(); commitHistory(); refresh(); },
     onToggleHidden: (id) => {
       const l = project.layers.find((x) => x.id === id);
-      if (l) { l.hidden = !l.hidden; refresh(); }
+      if (l) { l.hidden = !l.hidden; commitHistory(); refresh(); }
     },
     onAddPoint: (id, local) => {
       const l = project.layers.find((x) => x.id === id);
@@ -154,6 +192,7 @@ function timelineCtx() {
       const idx = addMidpoint(l, local);
       if (idx < 0) { toast(`その位置(${Math.round(local * 100)}%)には既に中間点があります`); return; }
       toast("中間点を追加しました");
+      commitHistory();
       refresh();
     },
     onDeletePoint: (id, index) => {
@@ -161,6 +200,7 @@ function timelineCtx() {
       if (!l || l.midpoints.length <= 1) return;
       removeMidpoint(l, index);
       toast("中間点を削除しました");
+      commitHistory();
       refresh();
     },
     onSeek: (sec) => {
@@ -185,7 +225,8 @@ function drawInspectorAndStage() {
     project, state,
     // 値編集(スライダー/数値)は高頻度。canvas だけ再描画し、重いタイムライン再構築はしない。
     onChange: () => { drawStage(); },
-    onRebuild: () => refresh(),   // 中間点の増減など、パネルの行数が変わる操作で全再構築
+    // パネルの行数が変わる構造的操作(中間点の増減/エフェクト追加削除並べ替え/アニメ有効無効)。履歴に記録。
+    onRebuild: () => { commitHistory(); refresh(); },
     toast: (m) => toast(m),
     onDelete: (id) => deleteLayer(id),
     onDuplicate: (id) => duplicateLayer(id),
@@ -210,6 +251,7 @@ function duplicateLayer(id) {
   state.activePresetParams.push(...dupParams);
   state.selectedId = copy.id;
   toast("レイヤーを複製しました");
+  commitHistory();
   refresh();
 }
 
@@ -291,6 +333,20 @@ function typingInField() {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || a.isContentEditable;
 }
 
+// 入力系の「確定」で履歴を1件記録する。
+// range/number/color/select/textarea は change が確定時(ドラッグ終了/blur/選択)に1回だけ発火 → 1操作=1 Undo。
+function wireHistory() {
+  document.addEventListener("change", (e) => {
+    const t = e.target;
+    if (!t || !t.tagName) return;
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName)) {
+      // ステージ設定(幅/高さ/FPS/尺/背景)やライブラリは別途 commit するので、
+      // ここでは右パネル(インスペクタ)内の編集だけを拾う
+      if (t.closest && t.closest("#inspectorBody")) commitHistory();
+    }
+  });
+}
+
 // 数値/テキスト入力にフォーカスした瞬間、中身を全選択する(334→0 などを打ちやすく)
 function wireAutoSelect() {
   document.addEventListener("focusin", (e) => {
@@ -305,17 +361,36 @@ function wireAutoSelect() {
 // ---- キーボードショートカット ----
 function wireKeyboard() {
   document.addEventListener("keydown", (e) => {
+    const ctrl = e.ctrlKey || e.metaKey;
+
+    // Undo/Redo は入力欄にフォーカスがあっても効かせる(ブラウザ既定の取り消しを上書き)
+    if (ctrl && (e.key === "z" || e.key === "Z")) {
+      e.preventDefault();
+      if (e.shiftKey) doRedo(); else doUndo();
+      return;
+    }
+    if (ctrl && (e.key === "y" || e.key === "Y")) { // Ctrl+Y もやり直しに
+      e.preventDefault(); doRedo(); return;
+    }
+
+    // Ctrl + ←/→: 全アイテムの端(始点/終点)のうち最寄りへ再生位置を移動
+    if (ctrl && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      e.preventDefault();
+      state.playing = false; updatePlayButton();
+      seekTo(nearestEdge(state.time, e.key === "ArrowRight" ? 1 : -1));
+      return;
+    }
+
     if (typingInField()) return;
     const frame = 1 / project.fps;
     switch (e.key) {
       case " ": // スペース: 再生/停止
         e.preventDefault();
-        // 末尾で止まっているなら先頭から再生
         if (!state.playing && state.time >= project.duration - 1e-6) state.time = 0;
         state.playing = !state.playing;
         updatePlayButton();
         break;
-      case "ArrowRight": // 1フレーム進む(長押しで連続=キーリピート)
+      case "ArrowRight": // 1フレーム進む
         e.preventDefault();
         state.playing = false; updatePlayButton();
         seekTo(state.time + frame);
@@ -325,12 +400,12 @@ function wireKeyboard() {
         state.playing = false; updatePlayButton();
         seekTo(state.time - frame);
         break;
-      case "Home": // 先頭へ
+      case "Home":
         e.preventDefault();
         state.playing = false; updatePlayButton();
         seekTo(0);
         break;
-      case "End": // 末尾へ
+      case "End":
         e.preventDefault();
         state.playing = false; updatePlayButton();
         seekTo(project.duration);
@@ -346,6 +421,21 @@ function wireKeyboard() {
   });
 }
 
+// 全アイテムの端(start/end)+ 0 と尺末 の集合から、dir 方向で現在位置に最も近いものを返す
+function nearestEdge(time, dir) {
+  const edges = new Set([0, project.duration]);
+  for (const l of project.layers) { edges.add(l.start); edges.add(l.end); }
+  const sorted = [...edges].filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+  const eps = 1e-4;
+  if (dir > 0) {
+    for (const v of sorted) if (v > time + eps) return v;
+    return project.duration;
+  } else {
+    for (let i = sorted.length - 1; i >= 0; i--) if (sorted[i] < time - eps) return sorted[i];
+    return 0;
+  }
+}
+
 // レイヤー削除(キーボード/ボタン共通)
 function deleteLayer(id) {
   project.layers = project.layers.filter((l) => l.id !== id);
@@ -353,6 +443,7 @@ function deleteLayer(id) {
   if (state.selectedId === id) state.selectedId = project.layers[0]?.id || null;
   fitDuration();
   toast("アイテムを削除しました");
+  commitHistory();
   refresh();
 }
 

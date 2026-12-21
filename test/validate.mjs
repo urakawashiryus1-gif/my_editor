@@ -9,6 +9,7 @@ import { evalStatus, evalStatusValue, defaultStatus, ensureStatus, addMidpoint, 
   enableStatusAnimation, disableStatusAnimation,
   INTERP_KEYS, INTERPOLATIONS, STATUS_KEYS } from "../js/status.js";
 import { EFFECTS, EFFECT_TYPES, createEffect, evalEffectParams, collectMotion, hasPixelEffects } from "../js/effects.js";
+import { History } from "../js/history.js";
 import { writeFileSync } from "node:fs";
 
 let fail = 0;
@@ -137,6 +138,31 @@ const LC = { start: 0, end: 4, midpoints: [0], status: defaultStatus(0,0),
 ensureStatus(LC);
 ok(collectMotion(LC, 0.0, {width:100,height:100}, {}).charCount === 0, "一文字登場: t=0で0文字");
 ok(Math.abs(collectMotion(LC, 0.5, {width:100,height:100}, {}).charCount - 5) < 0.5, "一文字登場: 0.5sで約5文字");
+
+// ---- Undo/Redo ----
+console.log("history:");
+let model = { v: 0 };
+const h = new History(10);
+h.commit(() => ({ ...model }));           // 起点 v=0
+model.v = 1; h.commit(() => ({ ...model })); // v=1
+model.v = 2; h.commit(() => ({ ...model })); // v=2
+ok(h.canUndo() && !h.canRedo(), "起点+2編集: undo可/redo不可");
+ok(h.undo().v === 1, "undo -> v=1");
+ok(h.undo().v === 0, "undo -> v=0(起点)");
+ok(!h.canUndo(), "起点でこれ以上戻せない");
+ok(h.redo().v === 1, "redo -> v=1");
+ok(h.redo().v === 2, "redo -> v=2");
+ok(!h.canRedo(), "先頭でこれ以上進めない");
+// 途中でundoしてから新規編集するとredo分は破棄される
+h.undo(); // v=1
+model.v = 9; h.commit(() => ({ ...model }));
+ok(!h.canRedo(), "undo後の新規編集でredoは破棄");
+ok(h.undo().v === 1, "新規編集からundoでv=1");
+// 変化なしのcommitは積まれない
+const h2 = new History(10);
+h2.commit(() => ({ a: 1 }));
+h2.commit(() => ({ a: 1 }));
+ok(!h2.canUndo(), "同一状態の連続commitは無視");
 
 // ---- easing ----
 console.log("easing:");
